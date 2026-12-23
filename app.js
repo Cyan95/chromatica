@@ -542,11 +542,11 @@
       try { voice.noise.stop(stopAt); } catch (err) { /* already stopped */ }
     }
 
-    noteOff(noteId) {
+    noteOff(noteId, fast = false) {
       const voice = this.voices.get(noteId);
       if (!voice) return;
       this.voices.delete(noteId);
-      this.releaseVoice(voice, false);
+      this.releaseVoice(voice, fast);
     }
 
     releaseAll() {
@@ -635,7 +635,7 @@
   const noteSources = new Map(); // noteId -> Set<source>
   const slideSources = new Set();
   const slidePointerIds = new Set();
-  const pointerNotes = new Map(); // pointerId -> { noteId, source, btn }
+  const pointerNotes = new Map(); // pointerId -> { noteId, source, btn, captureBtn }（noteId 为 null 表示手指在音孔外）
   const demo = { timers: [] };
 
   function setChipText(chip, text) {
@@ -851,7 +851,7 @@
     if (wasEmpty) engine.noteOn(noteId, info.midi);
   }
 
-  function releaseNote(noteId, source) {
+  function releaseNote(noteId, source, fast = false) {
     const set = noteSources.get(noteId);
     if (!set) return;
     set.delete(source);
@@ -859,7 +859,8 @@
     if (emptied) noteSources.delete(noteId);
     refreshHoleUI();
     refreshReadout();
-    if (emptied) engine.noteOff(noteId);
+    // fast 用于同一根手指滑动换音：快速淡出上一个音，避免滑音时前后两音长时间叠在一起
+    if (emptied) engine.noteOff(noteId, fast);
   }
 
   function releaseSourcesByPrefix(prefix) {
@@ -1038,10 +1039,26 @@
   /* ======================================================================
      8. Pointer / touch input
      ====================================================================== */
+  function clearTextSelection() {
+    try {
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed) selection.removeAllRanges();
+    } catch (err) { /* noop */ }
+  }
+
+  /* 按住音孔滑动时，手指（或鼠标）下面的音孔；不在音孔上时返回 null */
+  function noteButtonAtPoint(x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    const hit = document.elementFromPoint(x, y);
+    const btn = hit && hit.closest ? hit.closest('.note-btn') : null;
+    return btn && el.holes.contains(btn) ? btn : null;
+  }
+
   function onNotePointerDown(e) {
     const btn = e.currentTarget;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
+    clearTextSelection();
     if (!state.audioReady) { ensureStarted().catch(() => {}); if (!state.audioReady) return; }
     engine.resume();
     if (state.demoPlaying) stopDemo();
@@ -1057,25 +1074,53 @@
 
     const source = `ptr:${e.pointerId}`;
     const existing = pointerNotes.get(e.pointerId);
-    if (existing) releaseNote(existing.noteId, existing.source);
+    if (existing) {
+      if (existing.noteId) releaseNote(existing.noteId, existing.source, true);
+      pointerNotes.delete(e.pointerId);
+    }
+    // 尽量把起始音孔捕获为指针捕获目标；部分浏览器在按住鼠标移动时会提前释放捕获，
+    // 所以滑动换音与松手收音只依赖 window 上的 pointermove / pointerup / pointercancel
     try { btn.setPointerCapture(e.pointerId); } catch (err) { /* 某些浏览器不支持多点捕获 */ }
-    pointerNotes.set(e.pointerId, { noteId, source, btn });
+    pointerNotes.set(e.pointerId, { noteId, source, btn, captureBtn: btn });
     pressNote(noteId, source);
+  }
+
+  /* 按住不放并滑动：实时命中手指下方的音孔，松开旧音并奏响新音（同孔上下滑动即切换吹 / 吸） */
+  function onNotePointerMove(e) {
+    const entry = pointerNotes.get(e.pointerId);
+    if (!entry) return;
+    const btn = noteButtonAtPoint(e.clientX, e.clientY);
+    const noteId = btn ? btn.dataset.noteId : null;
+    if (noteId === entry.noteId) return;
+
+    const previousId = entry.noteId;
+    entry.noteId = null;
+    entry.btn = null;
+    // 换音时用很短的淡出，避免滑音过程中上一个音拖尾太久
+    if (previousId) releaseNote(previousId, entry.source, true);
+    if (!noteId) return;
+
+    const info = NOTE_BY_ID.get(noteId);
+    if (!info || !isHoleActive(info.hole)) return;
+    entry.noteId = noteId;
+    entry.btn = btn;
+    pressNote(noteId, entry.source);
   }
 
   function onNotePointerEnd(e) {
     const entry = pointerNotes.get(e.pointerId);
     if (!entry) return;
     pointerNotes.delete(e.pointerId);
-    releaseNote(entry.noteId, entry.source);
+    if (entry.noteId) releaseNote(entry.noteId, entry.source);
     try {
-      if (entry.btn.hasPointerCapture(e.pointerId)) entry.btn.releasePointerCapture(e.pointerId);
+      if (entry.captureBtn && entry.captureBtn.hasPointerCapture(e.pointerId)) entry.captureBtn.releasePointerCapture(e.pointerId);
     } catch (err) { /* noop */ }
   }
 
   function onSlidePointerDown(e) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
+    clearTextSelection();
     if (!state.audioReady) { ensureStarted().catch(() => {}); if (!state.audioReady) return; }
     engine.resume();
     if (state.demoPlaying) stopDemo();
@@ -1093,22 +1138,31 @@
     } catch (err) { /* noop */ }
   }
 
+  function bindInteractionGuards() {
+    // 长按或拖动演奏时不让浏览器选中文字 / 拖拽文本
+    document.addEventListener('selectstart', (e) => {
+      const target = e.target;
+      if (target && target.closest && target.closest('input, textarea, [contenteditable="true"]')) return;
+      e.preventDefault();
+    });
+    document.addEventListener('dragstart', (e) => e.preventDefault());
+    const stage = document.querySelector('.stage-card');
+    if (stage) stage.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
   function bindPointer() {
     $$('.note-btn', el.holes).forEach((btn) => {
       btn.addEventListener('pointerdown', onNotePointerDown);
-      btn.addEventListener('pointerup', onNotePointerEnd);
-      btn.addEventListener('pointercancel', onNotePointerEnd);
-      btn.addEventListener('lostpointercapture', onNotePointerEnd);
+      // 不监听 lostpointercapture：部分浏览器在按住鼠标移动时会提前释放捕获，
+      // 之后的 pointermove / pointerup 仍会冒泡到 window，滑动跟踪与松手收音统一交给 window 兜底
       btn.addEventListener('contextmenu', (e) => e.preventDefault());
     });
-    // 指针在按钮外松开时的兜底
+    // pointermove / pointerup / pointercancel 统一在 window 上处理（命中用坐标计算）
+    window.addEventListener('pointermove', onNotePointerMove, { passive: true });
     window.addEventListener('pointerup', onNotePointerEnd);
     window.addEventListener('pointercancel', onNotePointerEnd);
 
     el.slideBtn.addEventListener('pointerdown', onSlidePointerDown);
-    el.slideBtn.addEventListener('pointerup', onSlidePointerEnd);
-    el.slideBtn.addEventListener('pointercancel', onSlidePointerEnd);
-    el.slideBtn.addEventListener('lostpointercapture', onSlidePointerEnd);
     el.slideBtn.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('pointerup', onSlidePointerEnd);
     window.addEventListener('pointercancel', onSlidePointerEnd);
@@ -1437,6 +1491,7 @@
   function init() {
     buildHarmonica();
     bindRangeControls();
+    bindInteractionGuards();
     bindAudioUnlock();
     bindPointer();
     bindKeyboard();
