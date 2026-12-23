@@ -7,9 +7,9 @@
   <meta name="description" content="CHROMATICA 半音阶电子口琴：用键盘 Q–] 吹气、A–Enter 吸气、\ 推杆，在浏览器里实时合成 12 孔 48 音。">
   <title>CHROMATICA · 半音阶电子口琴</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='12' fill='%230d131b'/%3E%3Crect x='7' y='14' width='34' height='20' rx='8' fill='%23f3c57a'/%3E%3Cg fill='%230d131b'%3E%3Crect x='12' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='19' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='26' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='33' y='18' width='3.4' height='12' rx='1.7'/%3E%3C/g%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css?v=20261223b">
-  <script src="viewport.js?v=20261223b" defer></script>
-  <script src="app.js?v=20261223" defer></script>
+  <link rel="stylesheet" href="styles.css?v=20261223c">
+  <script src="viewport.js?v=20261223c" defer></script>
+  <script src="app.js?v=20261223c" defer></script>
 </head>
 <body class="page-play">
   <div class="ambient" aria-hidden="true">
@@ -121,7 +121,7 @@
           <div class="harmonica" id="harmonica" role="group" aria-label="十二孔半音阶口琴，上排吹气，下排吸气">
             <div class="harmonica-rail" aria-hidden="true">
               <span>CHROMATICA · SOLO TUNING</span>
-              <span>KEY OF C <i></i> SLIDE +1</span>
+              <span>KEY OF C <i></i> <span id="harmonicaRange">HOLES 01–12</span></span>
             </div>
             <div class="holes" id="holes"></div>
           </div>
@@ -157,6 +157,27 @@
           <span class="control-head"><span><b>颤音</b><small>VIBRATO</small></span><output id="vibratoOut" for="vibrato">35</output></span>
           <input type="range" id="vibrato" min="0" max="100" step="1" value="35" autocomplete="off">
         </label>
+        <div class="range-setting" id="holeRangeSetting" role="group" aria-labelledby="rangeSettingTitle">
+          <div class="range-top">
+            <span class="range-title" id="rangeSettingTitle"><b>保留孔位</b><small>HOLE RANGE</small></span>
+            <span class="range-meta">
+              <output class="range-summary" id="rangeSummary" for="lowHole highHole">第 1–12 孔 · 12 孔 48 音</output>
+              <button class="range-reset" id="rangeReset" type="button" hidden>恢复 12 孔</button>
+            </span>
+          </div>
+          <div class="range-controls">
+            <label class="range-field">
+              <span>低音端从</span>
+              <select id="lowHole" aria-label="低音端起始孔位"></select>
+            </label>
+            <span class="range-sep" aria-hidden="true">–</span>
+            <label class="range-field">
+              <span>高音端到</span>
+              <select id="highHole" aria-label="高音端结束孔位"></select>
+            </label>
+          </div>
+          <p class="range-desc">只保留这首歌用到的孔位，手机上音孔会自动放大；隐藏的孔位与对应键盘键不发声。</p>
+        </div>
       </div>
 
       <div class="console-actions">

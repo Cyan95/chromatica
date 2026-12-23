@@ -7,8 +7,8 @@
   <meta name="description" content="CHROMATICA 半音阶电子口琴的键位表、简谱约定与触屏操作说明。">
   <title>键位与记谱说明 · CHROMATICA</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='12' fill='%230d131b'/%3E%3Crect x='7' y='14' width='34' height='20' rx='8' fill='%23f3c57a'/%3E%3Cg fill='%230d131b'%3E%3Crect x='12' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='19' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='26' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='33' y='18' width='3.4' height='12' rx='1.7'/%3E%3C/g%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css?v=20261223b">
-  <script src="viewport.js?v=20261223b" defer></script>
+  <link rel="stylesheet" href="styles.css?v=20261223c">
+  <script src="viewport.js?v=20261223c" defer></script>
 </head>
 <body class="page-guide">
   <div class="ambient" aria-hidden="true">
@@ -66,6 +66,7 @@
     </section>
 
     <section class="guide-card" aria-label="12 孔键位表">
+      <p class="guide-range-note" id="guideRangeNote" hidden></p>
       <p class="scroll-hint">← 左右滑动查看全部 12 孔 →</p>
       <div class="guide-scroll">
         <div class="guide-inner">
@@ -230,6 +231,10 @@
         <h2>更多</h2>
         <p>「试听乐句」是一段带三次推杆滑音的 D 小调示范，按任意演奏键或 <kbd>Esc</kbd> 可停止。手机默认横屏显示；取消横屏锁定后，竖屏时全部 12 孔排成两排，演奏区固定在屏幕上方。顶栏的横屏按钮可在「锁定横屏」与「跟随手机方向」之间切换。</p>
       </article>
+      <article class="guide-note guide-note--wide">
+        <h2>孔位范围（小屏更宽松）</h2>
+        <p>如果一首歌用不到最低或最高的几个孔，可以在演奏页控制台底部的「保留孔位」里选择低音端起始孔位与高音端结束孔位（例如只保留第 3–10 孔）。音孔会自动放大并重新排布，隐藏的孔位和对应键盘键不再发声；设置保存在本机并跨页面生效。「试听乐句」需要保留第 3–9 孔，否则按钮会提示并停用。</p>
+      </article>
     </section>
   </main>
 
@@ -240,16 +245,51 @@
     <p class="footer-keys"><a class="footer-link" href="index.html">← 返回演奏台</a></p>
   </footer>
 
-  <!-- 仅当键位表确实横向溢出时才显示“左右滑动”提示（考虑滚动条宽度、缩放与字号差异） -->
+  <!-- 仅当键位表确实横向溢出时才显示“左右滑动”提示（考虑滚动条宽度、缩放与字号差异）；
+       同时把演奏页保存的孔位范围同步到键位表，未启用的孔位淡化显示。 -->
   <script>
     (() => {
       const card = document.querySelector('.guide-card');
       const scroller = card && card.querySelector('.guide-scroll');
-      if (!card || !scroller) return;
-      const sync = () => card.classList.toggle('is-scrollable', scroller.scrollWidth > scroller.clientWidth + 1);
-      sync();
-      if (window.ResizeObserver) new ResizeObserver(sync).observe(scroller);
-      window.addEventListener('resize', sync, { passive: true });
+      let syncScroll = () => {};
+      if (card && scroller) {
+        syncScroll = () => card.classList.toggle('is-scrollable', scroller.scrollWidth > scroller.clientWidth + 1);
+        if (window.ResizeObserver) new ResizeObserver(syncScroll).observe(scroller);
+        window.addEventListener('resize', syncScroll, { passive: true });
+      }
+
+      const syncRange = () => {
+        let low = 1;
+        let high = 12;
+        try {
+          const m = /^(\d{1,2})\s*-\s*(\d{1,2})$/.exec(window.localStorage.getItem('chromatica:holeRange') || '');
+          if (m) {
+            const lo = Math.min(12, Math.max(1, Number(m[1])));
+            const hi = Math.min(12, Math.max(1, Number(m[2])));
+            if (lo <= hi) { low = lo; high = hi; }
+          }
+        } catch (err) { /* 隐私模式下显示完整 12 孔 */ }
+        const trimmed = low !== 1 || high !== 12;
+        document.querySelectorAll('.keyrow').forEach((row) => {
+          Array.from(row.children).forEach((cap, index) => {
+            const hole = index + 1;
+            cap.classList.toggle('is-out-of-range', hole < low || hole > high);
+          });
+        });
+        const noteEl = document.getElementById('guideRangeNote');
+        if (noteEl) {
+          noteEl.hidden = !trimmed;
+          if (trimmed) {
+            const count = high - low + 1;
+            const span = count === 1 ? `第 ${low} 孔` : `第 ${low}–${high} 孔`;
+            noteEl.innerHTML = `演奏页当前只启用 <b>${span}</b>（${count} 孔 ${count * 4} 音），未启用的孔位已淡化。<a href="index.html">去演奏页控制台调整 →</a>`;
+          }
+        }
+        syncScroll();
+      };
+
+      syncRange();
+      window.addEventListener('pageshow', (event) => { if (event.persisted) syncRange(); });
     })();
   </script>
 </body>

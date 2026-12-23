@@ -39,6 +39,9 @@
   const JIANPU_SHARP = [false, true, false, true, false, false, true, false, true, false, true, false];
   const NOTATION_STORAGE_KEY = 'chromatica:notation';
   const NOTATION_MODES = new Set(['jianpu', 'scientific']);
+  const RANGE_STORAGE_KEY = 'chromatica:holeRange';
+  const HOLE_MIN = 1;
+  const HOLE_MAX = 12;
 
   function jianpuInfo(midi) {
     const pc = ((midi % 12) + 12) % 12;
@@ -56,6 +59,19 @@
       if (saved && NOTATION_MODES.has(saved)) return saved;
     } catch (err) { /* file:// 或隐私模式下 localStorage 可能不可用 */ }
     return 'jianpu';
+  }
+
+  /* 保留孔位：格式 "低音端-高音端"（如 "3-10"），默认完整 12 孔 */
+  function loadHoleRange() {
+    try {
+      const m = /^(\d{1,2})\s*-\s*(\d{1,2})$/.exec(window.localStorage.getItem(RANGE_STORAGE_KEY) || '');
+      if (m) {
+        const low = clamp(Number(m[1]), HOLE_MIN, HOLE_MAX);
+        const high = clamp(Number(m[2]), HOLE_MIN, HOLE_MAX);
+        if (low <= high) return { low, high };
+      }
+    } catch (err) { /* file:// 或隐私模式下 localStorage 可能不可用 */ }
+    return { low: HOLE_MIN, high: HOLE_MAX };
   }
 
   function scientificLabel(midi) {
@@ -100,11 +116,11 @@
     const drawId = `${h.hole}-draw`;
     NOTE_BY_ID.set(blowId, { midi: h.blowMidi, hole: h.hole, dir: 'blow' });
     NOTE_BY_ID.set(drawId, { midi: h.drawMidi, hole: h.hole, dir: 'draw' });
-    KEY_ACTIONS.set(h.blowCode, { type: 'note', noteId: blowId, code: h.blowCode, uiCode: h.blowCode, dir: 'blow' });
-    KEY_ACTIONS.set(h.drawCode, { type: 'note', noteId: drawId, code: h.drawCode, uiCode: h.drawCode, dir: 'draw' });
+    KEY_ACTIONS.set(h.blowCode, { type: 'note', noteId: blowId, code: h.blowCode, uiCode: h.blowCode, dir: 'blow', hole: h.hole });
+    KEY_ACTIONS.set(h.drawCode, { type: 'note', noteId: drawId, code: h.drawCode, uiCode: h.drawCode, dir: 'draw', hole: h.hole });
   });
   // 小键盘回车也可以演奏第 12 孔吸气
-  KEY_ACTIONS.set('NumpadEnter', { type: 'note', noteId: '12-draw', code: 'NumpadEnter', uiCode: 'Enter', dir: 'draw' });
+  KEY_ACTIONS.set('NumpadEnter', { type: 'note', noteId: '12-draw', code: 'NumpadEnter', uiCode: 'Enter', dir: 'draw', hole: 12 });
 
   /* ======================================================================
      2. DOM references & tiny helpers
@@ -117,9 +133,15 @@
     engineStatus: $('#engineStatus'),
     fullscreenBtn: $('#fullscreenBtn'),
     holes: $('#holes'),
+    harmonica: $('#harmonica'),
+    harmonicaRange: $('#harmonicaRange'),
     readout: $('#readout'),
     nowNotes: $('#nowNotes'),
     notationSwitch: $('#notationSwitch'),
+    lowHole: $('#lowHole'),
+    highHole: $('#highHole'),
+    rangeReset: $('#rangeReset'),
+    rangeSummary: $('#rangeSummary'),
     chipAir: $('#chipAir'),
     chipSlide: $('#chipSlide'),
     stageSlideState: $('#stageSlideState'),
@@ -209,6 +231,10 @@
     { t: 14.50, d: 1.45, id: '9-draw' },
   ];
 
+  function isDemoAvailable() {
+    return state.range.low <= DEMO_LOW_HOLE && state.range.high >= DEMO_HIGH_HOLE;
+  }
+
   function buildDemoEvents() {
     const events = [];
     let prevSlide = false;
@@ -233,6 +259,8 @@
   }
 
   const DEMO_EVENTS = buildDemoEvents();
+  const DEMO_LOW_HOLE = Math.min(...DEMO_SCORE.map((note) => Number(note.id.split('-')[0])));
+  const DEMO_HIGH_HOLE = Math.max(...DEMO_SCORE.map((note) => Number(note.id.split('-')[0])));
 
   /* ======================================================================
      4. Web Audio engine — reed synthesis, breath, slide glide & reverb
@@ -601,6 +629,7 @@
     latch: false,
     demoPlaying: false,
     notation: loadNotation(),
+    range: loadHoleRange(),
   };
   const heldCodes = new Set();
   const noteSources = new Map(); // noteId -> Set<source>
@@ -617,6 +646,77 @@
   function noteSortKey(id) {
     const info = NOTE_BY_ID.get(id);
     return info ? info.hole * 2 + (info.dir === 'blow' ? 0 : 1) : 999;
+  }
+
+  function isHoleActive(hole) {
+    const n = Number(hole);
+    return n >= state.range.low && n <= state.range.high;
+  }
+
+  function populateRangeSelects() {
+    if (!el.lowHole || !el.highHole) return;
+    HOLES.forEach((h) => {
+      const text = `${pad2(h.hole)} · ${scientificLabel(h.blowMidi)}/${scientificLabel(h.drawMidi)}`;
+      el.lowHole.add(new Option(text, String(h.hole)));
+      el.highHole.add(new Option(text, String(h.hole)));
+    });
+  }
+
+  function rangeSummaryText() {
+    const { low, high } = state.range;
+    const count = high - low + 1;
+    const span = count === 1 ? `第 ${low} 孔` : `第 ${low}–${high} 孔`;
+    return `${span} · ${count} 孔 ${count * 4} 音`;
+  }
+
+  function syncRangeUI() {
+    const { low, high } = state.range;
+    const count = high - low + 1;
+    // 手机竖屏两排布局：≤4 孔单排，5–12 孔尽量均分成两排，让剩余音孔明显变宽
+    const compactCols = count <= 4 ? count : Math.ceil(count / 2);
+    if (el.holes) {
+      el.holes.style.setProperty('--hole-count', String(count));
+      el.holes.style.setProperty('--hole-cols-compact', String(compactCols));
+      $$('.hole', el.holes).forEach((holeEl) => {
+        holeEl.hidden = !isHoleActive(holeEl.dataset.hole);
+      });
+    }
+    if (el.lowHole) el.lowHole.value = String(low);
+    if (el.highHole) el.highHole.value = String(high);
+    if (el.rangeReset) el.rangeReset.hidden = low === HOLE_MIN && high === HOLE_MAX;
+    if (el.rangeSummary) {
+      el.rangeSummary.textContent = rangeSummaryText();
+      el.rangeSummary.title = count === 12
+        ? '完整 12 孔'
+        : `低音端舍弃 ${low - HOLE_MIN} 孔，高音端舍弃 ${HOLE_MAX - high} 孔；保留 ${count} 孔共 ${count * 4} 音`;
+    }
+    if (el.harmonica) {
+      el.harmonica.setAttribute('aria-label', count === 12
+        ? '十二孔半音阶口琴，上排吹气，下排吸气'
+        : `半音阶口琴，保留第 ${low} 至 ${high} 孔，共 ${count} 孔，上排吹气，下排吸气`);
+    }
+    if (el.harmonicaRange) {
+      const span = count === 1 ? pad2(low) : `${pad2(low)}–${pad2(high)}`;
+      el.harmonicaRange.textContent = `HOLES ${span}`;
+    }
+    updateDemoButton();
+  }
+
+  function setHoleRange(low, high) {
+    const next = {
+      low: clamp(Math.round(low), HOLE_MIN, HOLE_MAX),
+      high: clamp(Math.round(high), HOLE_MIN, HOLE_MAX),
+    };
+    if (next.low === state.range.low && next.high === state.range.high) {
+      syncRangeUI();
+      return;
+    }
+    // 改动孔位范围前先停掉所有音和示范，避免被隐藏的孔位还在发声
+    panic();
+    state.range = next;
+    try { window.localStorage.setItem(RANGE_STORAGE_KEY, `${next.low}-${next.high}`); } catch (err) { /* noop */ }
+    syncRangeUI();
+    refreshReadout();
   }
 
   function refreshReadout() {
@@ -740,7 +840,7 @@
 
   function pressNote(noteId, source) {
     const info = NOTE_BY_ID.get(noteId);
-    if (!info) return;
+    if (!info || !isHoleActive(info.hole)) return;
     let set = noteSources.get(noteId);
     if (!set) { set = new Set(); noteSources.set(noteId, set); }
     const wasEmpty = set.size === 0;
@@ -813,10 +913,20 @@
      6. Demo phrase (auto-play)
      ====================================================================== */
   function updateDemoButton() {
-    el.demoBtn.classList.toggle('is-playing', state.demoPlaying);
-    el.demoBtn.setAttribute('aria-pressed', String(state.demoPlaying));
-    el.demoBtnLabel.textContent = state.demoPlaying ? '停止示范' : '试听乐句';
-    el.demoBtnSub.textContent = state.demoPlaying ? '正在演奏 · 点击可停止' : '一段带推杆滑音的示范';
+    const available = isDemoAvailable();
+    const playing = state.demoPlaying;
+    el.demoBtn.disabled = !available;
+    el.demoBtn.classList.toggle('is-playing', playing);
+    el.demoBtn.classList.toggle('is-unavailable', !available);
+    el.demoBtn.setAttribute('aria-pressed', String(playing));
+    el.demoBtnLabel.textContent = playing ? '停止示范' : '试听乐句';
+    if (!available) {
+      el.demoBtnSub.textContent = `需保留第 ${DEMO_LOW_HOLE}–${DEMO_HIGH_HOLE} 孔`;
+      el.demoBtn.title = `示范乐句使用第 ${DEMO_LOW_HOLE}–${DEMO_HIGH_HOLE} 孔，请先放宽「保留孔位」范围`;
+    } else {
+      el.demoBtnSub.textContent = playing ? '正在演奏 · 点击可停止' : '一段带推杆滑音的示范';
+      el.demoBtn.title = '';
+    }
   }
 
   function stopDemo() {
@@ -838,6 +948,7 @@
   }
 
   async function startDemo() {
+    if (!isDemoAvailable()) return;
     if (!state.audioReady) {
       try { await ensureStarted(); } catch (err) { return; }
     }
@@ -889,6 +1000,11 @@
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return; // 不拦截浏览器快捷键
+    if (action.type === 'note' && !isHoleActive(action.hole)) {
+      // 被「保留孔位」隐藏的孔位不发声，也不拦截按键默认行为
+      if (e.key !== 'Control' && e.key !== 'Meta' && e.key !== 'Alt' && e.key !== 'Shift') resumeAudioOnGesture();
+      return;
+    }
     e.preventDefault();
     if (e.repeat) return;
     if (heldCodes.has(e.code)) return;
@@ -1045,6 +1161,30 @@
 
     updateFullscreenButton();
     document.addEventListener('fullscreenchange', updateFullscreenButton);
+  }
+
+  function bindRangeControls() {
+    populateRangeSelects();
+    if (el.lowHole) {
+      el.lowHole.addEventListener('change', () => {
+        const low = Number(el.lowHole.value);
+        const high = Math.max(state.range.high, low);
+        setHoleRange(low, high);
+      });
+    }
+    if (el.highHole) {
+      el.highHole.addEventListener('change', () => {
+        const high = Number(el.highHole.value);
+        const low = Math.min(state.range.low, high);
+        setHoleRange(low, high);
+      });
+    }
+    if (el.rangeReset) {
+      el.rangeReset.addEventListener('click', (event) => {
+        setHoleRange(HOLE_MIN, HOLE_MAX);
+        if (event.detail > 0) el.rangeReset.blur();
+      });
+    }
   }
 
   function updateFullscreenButton() {
@@ -1296,6 +1436,7 @@
      ====================================================================== */
   function init() {
     buildHarmonica();
+    bindRangeControls();
     bindAudioUnlock();
     bindPointer();
     bindKeyboard();
@@ -1304,6 +1445,7 @@
     bindWindowEvents();
     el.demoBtn.setAttribute('aria-pressed', 'false');
     syncNotationUI();
+    syncRangeUI();
     refreshSlideUI();
     refreshHoleUI();
     refreshReadout();
