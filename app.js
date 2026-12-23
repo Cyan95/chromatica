@@ -1,0 +1,1315 @@
+(() => {
+  'use strict';
+
+  /* ======================================================================
+     1. Music theory & key maps
+     ====================================================================== */
+  const NOTE_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+  const HARMONICA_BASE_MIDI = 60; // C4 = middle C
+  const BLOW_SEMITONES = [0, 4, 7, 12]; // C  E  G  C
+  const DRAW_SEMITONES = [2, 5, 9, 11]; // D  F  A  B
+  const BLOW_CODES = ['KeyQ', 'KeyW', 'KeyE', 'KeyR', 'KeyT', 'KeyY', 'KeyU', 'KeyI', 'KeyO', 'KeyP', 'BracketLeft', 'BracketRight'];
+  const DRAW_CODES = ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'Semicolon', 'Quote', 'Enter'];
+  const BLOW_LABELS = ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '[', ']'];
+  const DRAW_LABELS = ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ';', "'", 'Enter'];
+  const SLIDE_CODES = new Set(['Backslash', 'IntlRo']);
+
+  const HOLES = [];
+  for (let i = 1; i <= 12; i += 1) {
+    const group = Math.floor((i - 1) / 4);
+    const pos = (i - 1) % 4;
+    const base = HARMONICA_BASE_MIDI + group * 12;
+    HOLES.push({
+      hole: i,
+      blowMidi: base + BLOW_SEMITONES[pos],
+      drawMidi: base + DRAW_SEMITONES[pos],
+      blowCode: BLOW_CODES[i - 1],
+      drawCode: DRAW_CODES[i - 1],
+      blowLabel: BLOW_LABELS[i - 1],
+      drawLabel: DRAW_LABELS[i - 1],
+    });
+  }
+
+  const NOTE_BY_ID = new Map();
+  const KEY_ACTIONS = new Map();
+
+  /* 简谱（C 调）：C4 = 低音 1（下加一点），C5 = 中音 1，C6 = 高音 1，C7 = 倍高音 1。
+     升半音写作 ♯1 … ♯7；八度点用独立的圆点元素绘制，不依赖字体。 */
+  const JIANPU_DIGITS = ['1', '1', '2', '2', '3', '4', '4', '5', '5', '6', '6', '7'];
+  const JIANPU_SHARP = [false, true, false, true, false, false, true, false, true, false, true, false];
+  const NOTATION_STORAGE_KEY = 'chromatica:notation';
+  const NOTATION_MODES = new Set(['jianpu', 'scientific']);
+
+  function jianpuInfo(midi) {
+    const pc = ((midi % 12) + 12) % 12;
+    const octave = Math.floor(midi / 12) - 5; // C4 → 0，C5 → 1，C6 → 2，C7 → 3
+    let dotsAbove = 0;
+    let dotsBelow = 0;
+    if (octave <= 0) dotsBelow = 1;
+    else if (octave >= 2) dotsAbove = octave - 1;
+    return { digit: JIANPU_DIGITS[pc], sharp: JIANPU_SHARP[pc], dotsAbove, dotsBelow };
+  }
+
+  function loadNotation() {
+    try {
+      const saved = window.localStorage.getItem(NOTATION_STORAGE_KEY);
+      if (saved && NOTATION_MODES.has(saved)) return saved;
+    } catch (err) { /* file:// 或隐私模式下 localStorage 可能不可用 */ }
+    return 'jianpu';
+  }
+
+  function scientificLabel(midi) {
+    const m = ((midi % 12) + 12) % 12;
+    return `${NOTE_NAMES[m]}${Math.floor(midi / 12) - 1}`;
+  }
+
+  function jianpuPlain(midi) {
+    const jp = jianpuInfo(midi);
+    let zone = '';
+    if (jp.dotsBelow > 0) zone = '低音';
+    else if (jp.dotsAbove === 1) zone = '高音';
+    else if (jp.dotsAbove >= 2) zone = '倍高音';
+    return `${zone}${jp.sharp ? '升' : ''}${jp.digit}`;
+  }
+
+  /* 纯文本标签：用于 aria-label 等无法渲染 HTML 的场合 */
+  function noteLabel(midi, mode = state.notation) {
+    return mode === 'jianpu' ? jianpuPlain(midi) : scientificLabel(midi);
+  }
+
+  /* 供 innerHTML 使用的带记号标签：简谱模式下带 ♯ 前缀与上下八度点 */
+  function noteMarkup(midi, mode = state.notation) {
+    if (mode !== 'jianpu') return escapeHtml(scientificLabel(midi));
+    const jp = jianpuInfo(midi);
+    const dots = (n) => `<span class="jp-dots">${'<i class="jp-dot"></i>'.repeat(n)}</span>`;
+    const acc = jp.sharp ? '<span class="jp-acc">♯</span>' : '';
+    return `<span class="jp">${dots(jp.dotsAbove)}<span class="jp-core">${acc}<span class="jp-digit">${jp.digit}</span></span>${dots(jp.dotsBelow)}</span>`;
+  }
+  function midiToFreq(midi) {
+    return 440 * Math.pow(2, (midi - 69) / 12);
+  }
+  function clamp(v, min, max) {
+    return Math.min(max, Math.max(min, v));
+  }
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  HOLES.forEach((h) => {
+    const blowId = `${h.hole}-blow`;
+    const drawId = `${h.hole}-draw`;
+    NOTE_BY_ID.set(blowId, { midi: h.blowMidi, hole: h.hole, dir: 'blow' });
+    NOTE_BY_ID.set(drawId, { midi: h.drawMidi, hole: h.hole, dir: 'draw' });
+    KEY_ACTIONS.set(h.blowCode, { type: 'note', noteId: blowId, code: h.blowCode, uiCode: h.blowCode, dir: 'blow' });
+    KEY_ACTIONS.set(h.drawCode, { type: 'note', noteId: drawId, code: h.drawCode, uiCode: h.drawCode, dir: 'draw' });
+  });
+  // 小键盘回车也可以演奏第 12 孔吸气
+  KEY_ACTIONS.set('NumpadEnter', { type: 'note', noteId: '12-draw', code: 'NumpadEnter', uiCode: 'Enter', dir: 'draw' });
+
+  /* ======================================================================
+     2. DOM references & tiny helpers
+     ====================================================================== */
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  const el = {
+    enginePill: $('#enginePill'),
+    engineStatus: $('#engineStatus'),
+    fullscreenBtn: $('#fullscreenBtn'),
+    holes: $('#holes'),
+    readout: $('#readout'),
+    nowNotes: $('#nowNotes'),
+    notationSwitch: $('#notationSwitch'),
+    chipAir: $('#chipAir'),
+    chipSlide: $('#chipSlide'),
+    stageSlideState: $('#stageSlideState'),
+    slideBtn: $('#slideBtn'),
+    latchToggle: $('#latchToggle'),
+    demoBtn: $('#demoBtn'),
+    demoBtnLabel: $('#demoBtnLabel'),
+    demoBtnSub: $('#demoBtnSub'),
+    scope: $('#scope'),
+    scopeState: $('#scopeState'),
+    sliders: {
+      volume: { input: $('#volume'), out: $('#volumeOut') },
+      brightness: { input: $('#brightness'), out: $('#brightnessOut') },
+      reverb: { input: $('#reverb'), out: $('#reverbOut') },
+      vibrato: { input: $('#vibrato'), out: $('#vibratoOut') },
+    },
+  };
+
+  /* ======================================================================
+     3. Build instrument & demo score
+     ====================================================================== */
+  function buildHarmonica() {
+    const frag = document.createDocumentFragment();
+    HOLES.forEach((h) => {
+      const blowNote = noteLabel(h.blowMidi);
+      const drawNote = noteLabel(h.drawMidi);
+      const blowMarkup = noteMarkup(h.blowMidi);
+      const drawMarkup = noteMarkup(h.drawMidi);
+      const isGroupEnd = h.hole % 4 === 0 && h.hole < 12;
+      // group-end：桌面每 4 孔分组，窄屏 2×6 布局时同样标出八度组边界
+      const holeEl = document.createElement('div');
+      holeEl.className = `hole${isGroupEnd ? ' group-end' : ''}`;
+      holeEl.dataset.hole = String(h.hole);
+      holeEl.innerHTML = `
+        <button class="note-btn blow" type="button" data-note-id="${h.hole}-blow" data-base-midi="${h.blowMidi}" data-dir="blow" data-key-label="${escapeAttr(h.blowLabel)}" aria-label="第 ${h.hole} 孔吹气，${blowNote}，键盘 ${escapeAttr(h.blowLabel)}">
+          <span class="note-key">${escapeHtml(h.blowLabel)}</span>
+          <span class="note-name">${blowMarkup}</span>
+        </button>
+        <div class="hole-port" aria-hidden="true">
+          <span class="hole-num">${pad2(h.hole)}</span>
+          <span class="hole-wind"><i></i><i></i><i></i></span>
+        </div>
+        <button class="note-btn draw" type="button" data-note-id="${h.hole}-draw" data-base-midi="${h.drawMidi}" data-dir="draw" data-key-label="${escapeAttr(h.drawLabel)}" aria-label="第 ${h.hole} 孔吸气，${drawNote}，键盘 ${escapeAttr(h.drawLabel)}">
+          <span class="note-key">${escapeHtml(h.drawLabel)}</span>
+          <span class="note-name">${drawMarkup}</span>
+        </button>`;
+      frag.appendChild(holeEl);
+    });
+    el.holes.appendChild(frag);
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  function escapeAttr(s) {
+    return escapeHtml(s);
+  }
+
+  /* 乐句：D 小调色彩，含三次推杆升半音（C♯、A♯、C♯）。t / d 以拍为单位。 */
+  const DEMO_BEAT = 0.44;
+  const DEMO_SCORE = [
+    { t: 0.00, d: 0.50, id: '5-draw' },
+    { t: 0.50, d: 0.50, id: '5-draw' },
+    { t: 1.00, d: 0.50, id: '6-blow' },
+    { t: 1.50, d: 0.50, id: '6-draw' },
+    { t: 2.00, d: 0.72, id: '6-draw' },
+    { t: 2.75, d: 0.25, id: '6-blow' },
+    { t: 3.00, d: 0.50, id: '5-draw' },
+    { t: 3.50, d: 0.50, id: '5-blow', slide: true },
+    { t: 4.00, d: 1.30, id: '5-draw' },
+    { t: 5.50, d: 0.50, id: '3-draw' },
+    { t: 6.00, d: 0.50, id: '5-blow', slide: true },
+    { t: 6.50, d: 0.50, id: '6-blow' },
+    { t: 7.00, d: 0.72, id: '6-draw' },
+    { t: 7.75, d: 0.25, id: '6-blow' },
+    { t: 8.00, d: 0.50, id: '5-draw' },
+    { t: 8.50, d: 0.50, id: '5-blow', slide: true },
+    { t: 9.00, d: 1.25, id: '5-draw' },
+    { t: 10.50, d: 0.46, id: '6-draw' },
+    { t: 11.00, d: 0.46, id: '7-blow' },
+    { t: 11.50, d: 0.46, id: '7-draw' },
+    { t: 12.00, d: 0.46, id: '7-draw', slide: true },
+    { t: 12.50, d: 0.46, id: '8-draw' },
+    { t: 13.00, d: 0.46, id: '8-blow' },
+    { t: 13.50, d: 0.46, id: '9-blow', slide: true },
+    { t: 14.00, d: 0.50, id: '9-draw' },
+    { t: 14.50, d: 1.45, id: '9-draw' },
+  ];
+
+  function buildDemoEvents() {
+    const events = [];
+    let prevSlide = false;
+    let lastEnd = 0;
+    DEMO_SCORE.forEach((note, index) => {
+      const start = note.t * DEMO_BEAT;
+      const end = start + Math.max(0.1, note.d * DEMO_BEAT - 0.045);
+      const wantSlide = Boolean(note.slide);
+      if (wantSlide !== prevSlide) {
+        events.push({ t: Math.max(0, start - 0.012), type: 'slide', value: wantSlide });
+        prevSlide = wantSlide;
+      }
+      const token = `demo:${index}`;
+      events.push({ t: start, type: 'on', id: note.id, token });
+      events.push({ t: end, type: 'off', id: note.id, token });
+      lastEnd = Math.max(lastEnd, end);
+    });
+    if (prevSlide) events.push({ t: lastEnd + 0.05, type: 'slide', value: false });
+    events.push({ t: lastEnd + 0.42, type: 'end' });
+    events.sort((a, b) => a.t - b.t);
+    return events;
+  }
+
+  const DEMO_EVENTS = buildDemoEvents();
+
+  /* ======================================================================
+     4. Web Audio engine — reed synthesis, breath, slide glide & reverb
+     ====================================================================== */
+  const REED_HARMONICS_A = [1, .62, .48, .35, .27, .2, .15, .11, .085, .065, .05, .038, .028, .022, .016];
+  const REED_HARMONICS_B = [1, .72, .34, .4, .17, .22, .1, .13, .06, .075, .04, .048, .025, .03, .016];
+
+  class HarmonicaEngine {
+    constructor() {
+      this.ctx = null;
+      this.ready = false;
+      this.slide = false;
+      this.voices = new Map();
+      this.volume = 0.75;
+      this.brightness = 0.55;
+      this.reverb = 0.28;
+      this.vibrato = 0.35;
+      this.waveA = null;
+      this.waveB = null;
+      this.noiseBuffer = null;
+      this.mix = null;
+      this.compressor = null;
+      this.tone = null;
+      this.dry = null;
+      this.wet = null;
+      this.master = null;
+      this.analyser = null;
+      this.vibratoLfoGain = null;
+      this.onStateChange = null;
+    }
+
+    /* 同步搭好音频图：即使上下文被浏览器自动播放策略挂起，也可以先接收按键、随后立刻发声 */
+    setup() {
+      if (this.ctx) { this.ready = true; return; }
+      const AudioCtor = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtor) throw new Error('当前浏览器不支持 Web Audio API');
+      const ctx = new AudioCtor({ latencyHint: 'interactive' });
+      this.ctx = ctx;
+      this.buildGraph(ctx);
+      this.ready = true;
+      if (typeof ctx.addEventListener === 'function') {
+        ctx.addEventListener('statechange', () => {
+          if (typeof this.onStateChange === 'function') this.onStateChange(ctx.state);
+        });
+      }
+    }
+
+    /* 浏览器可能要求一次用户手势才允许出声：在任意点按 / 按键里调用 resume 即可 */
+    resume() {
+      if (!this.ctx || this.ctx.state === 'running') return Promise.resolve();
+      try {
+        const result = this.ctx.resume();
+        return result && typeof result.catch === 'function' ? result.catch(() => {}) : Promise.resolve();
+      } catch (err) {
+        return Promise.resolve();
+      }
+    }
+
+    buildGraph(ctx) {
+      this.waveA = this.makeReedWave(ctx, REED_HARMONICS_A);
+      this.waveB = this.makeReedWave(ctx, REED_HARMONICS_B);
+      this.noiseBuffer = this.makeNoiseBuffer(ctx, 2);
+
+      const mix = ctx.createGain();
+      mix.gain.value = 0.88;
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = -17;
+      compressor.knee.value = 18;
+      compressor.ratio.value = 5;
+      compressor.attack.value = 0.004;
+      compressor.release.value = 0.18;
+      const tone = ctx.createBiquadFilter();
+      tone.type = 'lowpass';
+      tone.Q.value = 0.5;
+      tone.frequency.value = this.toneCutoff(this.brightness);
+      const dry = ctx.createGain();
+      dry.gain.value = 1;
+      const convolver = ctx.createConvolver();
+      convolver.buffer = this.makeImpulse(ctx, 2.7, 3.1);
+      const wet = ctx.createGain();
+      wet.gain.value = this.reverb * 1.9;
+      const master = ctx.createGain();
+      master.gain.value = this.volumeGain(this.volume);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      analyser.smoothingTimeConstant = 0.82;
+
+      mix.connect(compressor);
+      compressor.connect(tone);
+      tone.connect(dry);
+      dry.connect(master);
+      tone.connect(convolver);
+      convolver.connect(wet);
+      wet.connect(master);
+      master.connect(ctx.destination);
+      master.connect(analyser);
+
+      // 全局颤音 LFO：输出以“音分”为单位，连接到每个振荡器的 detune
+      const lfo = ctx.createOscillator();
+      lfo.type = 'sine';
+      lfo.frequency.value = 5.1;
+      const lfoGain = ctx.createGain();
+      lfoGain.gain.value = this.vibrato * 15;
+      lfo.connect(lfoGain);
+      lfo.start();
+
+      this.mix = mix;
+      this.compressor = compressor;
+      this.tone = tone;
+      this.dry = dry;
+      this.wet = wet;
+      this.master = master;
+      this.analyser = analyser;
+      this.vibratoLfoGain = lfoGain;
+    }
+
+    makeReedWave(ctx, harmonics) {
+      const n = harmonics.length + 1;
+      const real = new Float32Array(n);
+      const imag = new Float32Array(n);
+      for (let i = 0; i < harmonics.length; i += 1) imag[i + 1] = harmonics[i];
+      return ctx.createPeriodicWave(real, imag, { disableNormalization: false });
+    }
+
+    makeNoiseBuffer(ctx, seconds) {
+      const length = Math.floor(ctx.sampleRate * seconds);
+      const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < length; i += 1) data[i] = Math.random() * 2 - 1;
+      return buffer;
+    }
+
+    makeImpulse(ctx, seconds, decay) {
+      const rate = ctx.sampleRate;
+      const length = Math.floor(rate * seconds);
+      const impulse = ctx.createBuffer(2, length, rate);
+      for (let ch = 0; ch < 2; ch += 1) {
+        const data = impulse.getChannelData(ch);
+        let last = 0;
+        for (let i = 0; i < length; i += 1) {
+          const t = i / length;
+          const white = Math.random() * 2 - 1;
+          last = last * 0.58 + white * 0.42; // 稍微磨平高频，让混响更暗更自然
+          const fadeIn = Math.min(1, i / (rate * 0.012));
+          data[i] = last * Math.pow(1 - t, decay) * fadeIn;
+        }
+      }
+      return impulse;
+    }
+
+    volumeGain(v) {
+      return 0.95 * Math.pow(clamp(v, 0, 1), 1.4);
+    }
+    toneCutoff(v) {
+      return 1400 * Math.pow(13000 / 1400, clamp(v, 0, 1));
+    }
+
+    cancelHold(param, time) {
+      if (typeof param.cancelAndHoldAtTime === 'function') {
+        param.cancelAndHoldAtTime(time);
+      } else {
+        const current = param.value;
+        param.cancelScheduledValues(time);
+        param.setValueAtTime(current, time);
+      }
+    }
+
+    /* ----- 发声：每个音符 = 双簧片波表 + 基音三角波 + 气流噪声 ----- */
+    noteOn(noteId, baseMidi) {
+      if (!this.ready || !this.ctx) return;
+      const info = NOTE_BY_ID.get(noteId);
+      if (!info) return;
+      const ctx = this.ctx;
+      const now = ctx.currentTime + 0.002;
+
+      const stale = this.voices.get(noteId);
+      if (stale) this.releaseVoice(stale, true);
+
+      const isDraw = info.dir === 'draw';
+      const hole = info.hole;
+      const midi = baseMidi + (this.slide ? 1 : 0);
+      const freq = midiToFreq(midi);
+
+      const env = ctx.createGain();
+      env.gain.value = 0.0001;
+      const formant = ctx.createBiquadFilter();
+      formant.type = 'peaking';
+      formant.frequency.value = clamp(freq * 2.2, 950, 3800);
+      formant.Q.value = 1.0;
+      formant.gain.value = isDraw ? 3.4 : 2.8;
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.value = clamp(freq * (isDraw ? 9.5 : 8.6), 3200, 11500);
+      lowpass.Q.value = 0.55;
+
+      env.connect(formant);
+      formant.connect(lowpass);
+      let tail = lowpass;
+      let panner = null;
+      if (typeof ctx.createStereoPanner === 'function') {
+        panner = ctx.createStereoPanner();
+        panner.pan.value = ((hole - 6.5) / 5.5) * 0.34;
+        lowpass.connect(panner);
+        tail = panner;
+      }
+      tail.connect(this.mix);
+
+      const oscs = [];
+      const specs = [
+        { wave: this.waveA, gain: isDraw ? 0.29 : 0.33, detune: 5 },
+        { wave: this.waveB, gain: 0.24, detune: -6 },
+        { wave: null, gain: 0.13, detune: 0 },
+      ];
+      specs.forEach((spec) => {
+        const osc = ctx.createOscillator();
+        if (spec.wave) osc.setPeriodicWave(spec.wave);
+        else osc.type = 'triangle';
+        osc.detune.value = spec.detune;
+        if (this.vibratoLfoGain) this.vibratoLfoGain.connect(osc.detune);
+        // 起音时轻微向上“立音”，模拟簧片起振
+        osc.frequency.setValueAtTime(freq * 0.986, now);
+        osc.frequency.exponentialRampToValueAtTime(freq, now + 0.055);
+        const g = ctx.createGain();
+        g.gain.value = spec.gain;
+        osc.connect(g);
+        g.connect(env);
+        osc.start(now);
+        oscs.push(osc);
+      });
+
+      // 气流噪声：吸音略更“透气”，低音区更明显
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+      noise.loop = true;
+      const noiseFilter = ctx.createBiquadFilter();
+      noiseFilter.type = 'bandpass';
+      noiseFilter.frequency.value = clamp(freq * 2.3, 750, 4200);
+      noiseFilter.Q.value = 0.85;
+      const noiseGain = ctx.createGain();
+      const breath = (isDraw ? 0.108 : 0.08) * clamp(1.35 - (baseMidi - 60) / 42, 0.5, 1.25);
+      noiseGain.gain.setValueAtTime(breath * 0.5, now);
+      noiseGain.gain.linearRampToValueAtTime(breath * 1.75, now + 0.022);
+      noiseGain.gain.exponentialRampToValueAtTime(breath * 0.82, now + 0.2);
+      noise.connect(noiseFilter);
+      noiseFilter.connect(noiseGain);
+      noiseGain.connect(env);
+      noise.start(now, Math.random() * 1.5);
+
+      // 音量包络
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.exponentialRampToValueAtTime(1, now + 0.028);
+      env.gain.exponentialRampToValueAtTime(0.84, now + 0.24);
+
+      const voice = {
+        noteId, baseMidi, midi,
+        oscs, env, noise, noiseFilter, noiseGain, formant, lowpass, panner,
+      };
+      this.voices.set(noteId, voice);
+    }
+
+    releaseVoice(voice, fast) {
+      const ctx = this.ctx;
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      // 正常松开：指数式自然渐弱（约 0.5 秒尾音）；抢占同一音时才用极短淡出
+      const tau = fast ? 0.02 : 0.11;
+      const tail = fast ? 0.12 : 0.85;
+      const env = voice.env.gain;
+      try {
+        this.cancelHold(env, now);
+        env.setTargetAtTime(0.0001, now, tau);
+      } catch (err) {
+        env.setValueAtTime(0.0001, now);
+      }
+      const stopAt = now + tail;
+      voice.oscs.forEach((osc) => {
+        try { osc.stop(stopAt); } catch (err) { /* already stopped */ }
+      });
+      try { voice.noise.stop(stopAt); } catch (err) { /* already stopped */ }
+    }
+
+    noteOff(noteId) {
+      const voice = this.voices.get(noteId);
+      if (!voice) return;
+      this.voices.delete(noteId);
+      this.releaseVoice(voice, false);
+    }
+
+    releaseAll() {
+      Array.from(this.voices.keys()).forEach((id) => this.noteOff(id));
+    }
+
+    /* ----- 推杆：让正在发声的每个音平滑滑到相邻半音 ----- */
+    setSlide(on) {
+      const next = Boolean(on);
+      if (this.slide === next) return;
+      this.slide = next;
+      if (!this.ready || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      this.voices.forEach((voice) => {
+        voice.midi = voice.baseMidi + (this.slide ? 1 : 0);
+        const freq = midiToFreq(voice.midi);
+        voice.oscs.forEach((osc) => {
+          const param = osc.frequency;
+          this.cancelHold(param, now);
+          param.setTargetAtTime(freq, now, 0.022);
+        });
+        this.cancelHold(voice.noiseFilter.frequency, now);
+        voice.noiseFilter.frequency.setTargetAtTime(clamp(freq * 2.3, 750, 4200), now, 0.028);
+        this.cancelHold(voice.formant.frequency, now);
+        voice.formant.frequency.setTargetAtTime(clamp(freq * 2.2, 950, 3800), now, 0.028);
+      });
+    }
+
+    /* ----- 推杆机械轻响 ----- */
+    slideClick(engaging) {
+      if (!this.ready || !this.ctx) return;
+      const ctx = this.ctx;
+      if (ctx.state !== 'running') return;
+      const now = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = engaging ? 2300 : 1500;
+      bp.Q.value = 1.7;
+      const g = ctx.createGain();
+      const peak = engaging ? 0.2 : 0.14;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(peak, now + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.mix);
+      src.start(now, Math.random() * 1.4, 0.075);
+    }
+
+    setVolume(v) {
+      this.volume = clamp(v, 0, 1);
+      if (this.master) this.master.gain.setTargetAtTime(this.volumeGain(this.volume), this.ctx.currentTime, 0.03);
+    }
+    setBrightness(v) {
+      this.brightness = clamp(v, 0, 1);
+      if (this.tone) this.tone.frequency.setTargetAtTime(this.toneCutoff(this.brightness), this.ctx.currentTime, 0.035);
+    }
+    setReverb(v) {
+      this.reverb = clamp(v, 0, 1);
+      if (this.wet) this.wet.gain.setTargetAtTime(this.reverb * 1.9, this.ctx.currentTime, 0.04);
+    }
+    setVibrato(v) {
+      this.vibrato = clamp(v, 0, 1);
+      if (this.vibratoLfoGain) this.vibratoLfoGain.gain.setTargetAtTime(this.vibrato * 15, this.ctx.currentTime, 0.04);
+    }
+  }
+
+  const engine = new HarmonicaEngine();
+
+  /* ======================================================================
+     5. Application state & source management
+     - 一个音符可以被多个“来源”按住：键盘、指针、延音锁、示范乐句
+     - 只有当来源集合为空时，音符才真正停止
+     ====================================================================== */
+  const state = {
+    audioReady: false,
+    slide: false,
+    latch: false,
+    demoPlaying: false,
+    notation: loadNotation(),
+  };
+  const heldCodes = new Set();
+  const noteSources = new Map(); // noteId -> Set<source>
+  const slideSources = new Set();
+  const slidePointerIds = new Set();
+  const pointerNotes = new Map(); // pointerId -> { noteId, source, btn }
+  const demo = { timers: [] };
+
+  function setChipText(chip, text) {
+    const span = chip.querySelector('span');
+    if (span) span.textContent = text;
+  }
+
+  function noteSortKey(id) {
+    const info = NOTE_BY_ID.get(id);
+    return info ? info.hole * 2 + (info.dir === 'blow' ? 0 : 1) : 999;
+  }
+
+  function refreshReadout() {
+    const ids = [];
+    noteSources.forEach((set, id) => { if (set.size > 0) ids.push(id); });
+    ids.sort((a, b) => noteSortKey(a) - noteSortKey(b));
+
+    const count = ids.length;
+    const hasBlow = ids.some((id) => NOTE_BY_ID.get(id).dir === 'blow');
+    const hasDraw = ids.some((id) => NOTE_BY_ID.get(id).dir === 'draw');
+    let air = 'idle';
+    if (hasBlow && hasDraw) air = 'both';
+    else if (hasBlow) air = 'blow';
+    else if (hasDraw) air = 'draw';
+
+    el.readout.classList.toggle('is-live', count > 0);
+    el.readout.classList.toggle('slide-on', state.slide && count > 0);
+    el.readout.dataset.air = air;
+    el.chipAir.classList.remove('is-blow', 'is-draw', 'is-both');
+    if (air === 'blow') { el.chipAir.classList.add('is-blow'); setChipText(el.chipAir, '吹气中'); }
+    else if (air === 'draw') { el.chipAir.classList.add('is-draw'); setChipText(el.chipAir, '吸气中'); }
+    else if (air === 'both') { el.chipAir.classList.add('is-both'); setChipText(el.chipAir, '吹吸合奏'); }
+    else { setChipText(el.chipAir, '等待气流'); }
+
+    el.nowNotes.dataset.count = String(count);
+    if (count === 0) {
+      el.nowNotes.textContent = '—';
+      el.nowNotes.style.setProperty('--np-size', '56px');
+      el.nowNotes.style.removeProperty('--np-gap');
+    } else {
+      const jianpu = state.notation === 'jianpu';
+      const narrow = window.innerWidth <= 620;
+      // 简谱字形带上下八度点，行高略高于科学音名，字号相应收一点，确保 62px 读数区不裁切
+      const base = jianpu ? (narrow ? 34 : 44) : (narrow ? 42 : 54);
+      let size = base;
+      if (count === 2) size = Math.round(base * 0.8);
+      else if (count >= 3 && count <= 4) size = Math.round(base * 0.64);
+      else if (count >= 5 && count <= 6) size = jianpu ? 23 : 27;
+      else if (count > 6) size = jianpu ? 20 : 22;
+      const compact = count > 12;
+      el.nowNotes.style.setProperty('--np-size', `${size}px`);
+      el.nowNotes.style.setProperty('--np-gap', `${compact ? (jianpu ? 6 : 5) : (jianpu ? 10 : 12)}px`);
+      el.nowNotes.innerHTML = ids.map((id) => {
+        const midi = NOTE_BY_ID.get(id).midi + (state.slide ? 1 : 0);
+        return `<span class="np-note">${noteMarkup(midi)}</span>`;
+      }).join('');
+      // 13 个音以上（例如用延音锁住很多音）时按需缩小字号，固定高度的读数区始终不裁切
+      if (compact) {
+        while (size > 9 && (el.nowNotes.scrollHeight > el.nowNotes.clientHeight + 0.5
+          || el.nowNotes.scrollWidth > el.nowNotes.clientWidth + 0.5)) {
+          size -= 1;
+          el.nowNotes.style.setProperty('--np-size', `${size}px`);
+        }
+      }
+    }
+    el.scopeState.textContent = count > 0 ? `正在发声 · ${count} 音` : '静候气流';
+  }
+
+  function refreshSlideUI() {
+    const on = state.slide;
+    document.body.classList.toggle('slide-on', on);
+    el.slideBtn.classList.toggle('is-active', on);
+    el.slideBtn.setAttribute('aria-pressed', String(on));
+    el.chipSlide.classList.toggle('is-active', on);
+    setChipText(el.chipSlide, on ? '推杆 · 升半音' : '推杆原位');
+    el.stageSlideState.classList.toggle('is-active', on);
+    const stateSpan = el.stageSlideState.querySelector('span');
+    if (stateSpan) stateSpan.textContent = on ? 'SLIDE ON · 升半音' : 'SLIDE OFF · 原位';
+
+    const mode = state.notation;
+    $$('.note-btn').forEach((btn) => {
+      const midi = Number(btn.dataset.baseMidi) + (on ? 1 : 0);
+      const nameEl = btn.querySelector('.note-name');
+      if (nameEl) nameEl.innerHTML = noteMarkup(midi, mode);
+      const hole = btn.closest('.hole');
+      const action = btn.dataset.dir === 'blow' ? '吹气' : '吸气';
+      btn.setAttribute('aria-label', `第 ${hole ? hole.dataset.hole : ''} 孔${action}，${noteLabel(midi, mode)}，键盘 ${btn.dataset.keyLabel}`);
+    });
+  }
+
+  function syncNotationUI() {
+    const mode = state.notation;
+    document.body.dataset.notation = mode;
+    $$('.notation-btn').forEach((btn) => {
+      const active = btn.dataset.notation === mode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+  }
+
+  function setNotation(mode) {
+    const next = NOTATION_MODES.has(mode) ? mode : 'jianpu';
+    const changed = state.notation !== next;
+    state.notation = next;
+    syncNotationUI();
+    try { window.localStorage.setItem(NOTATION_STORAGE_KEY, next); } catch (err) { /* noop */ }
+    if (changed) {
+      refreshSlideUI();
+      refreshReadout();
+    }
+  }
+
+  function refreshHoleUI() {
+    $$('.note-btn').forEach((btn) => {
+      const set = noteSources.get(btn.dataset.noteId);
+      btn.classList.toggle('is-active', Boolean(set && set.size > 0));
+      btn.classList.toggle('is-latched', Boolean(set && set.has(`latch:${btn.dataset.noteId}`)));
+    });
+    $$('.hole', el.holes).forEach((holeEl) => {
+      let blow = false;
+      let draw = false;
+      const hole = holeEl.dataset.hole;
+      const blowSet = noteSources.get(`${hole}-blow`);
+      const drawSet = noteSources.get(`${hole}-draw`);
+      if (blowSet && blowSet.size > 0) blow = true;
+      if (drawSet && drawSet.size > 0) draw = true;
+      holeEl.classList.toggle('has-blow', blow);
+      holeEl.classList.toggle('has-draw', draw);
+    });
+  }
+
+  function pressNote(noteId, source) {
+    const info = NOTE_BY_ID.get(noteId);
+    if (!info) return;
+    let set = noteSources.get(noteId);
+    if (!set) { set = new Set(); noteSources.set(noteId, set); }
+    const wasEmpty = set.size === 0;
+    set.add(source);
+    // 先更新界面，再创建音频节点，保证按下瞬间就有视觉反馈
+    refreshHoleUI();
+    refreshReadout();
+    if (wasEmpty) engine.noteOn(noteId, info.midi);
+  }
+
+  function releaseNote(noteId, source) {
+    const set = noteSources.get(noteId);
+    if (!set) return;
+    set.delete(source);
+    const emptied = set.size === 0;
+    if (emptied) noteSources.delete(noteId);
+    refreshHoleUI();
+    refreshReadout();
+    if (emptied) engine.noteOff(noteId);
+  }
+
+  function releaseSourcesByPrefix(prefix) {
+    const pairs = [];
+    noteSources.forEach((set, id) => {
+      set.forEach((src) => { if (src.startsWith(prefix)) pairs.push([id, src]); });
+    });
+    pairs.forEach(([id, src]) => releaseNote(id, src));
+  }
+
+  function setSlideSource(source, on) {
+    const before = slideSources.size > 0;
+    if (on) slideSources.add(source);
+    else slideSources.delete(source);
+    const after = slideSources.size > 0;
+    if (before === after) return;
+    state.slide = after;
+    engine.setSlide(after);
+    engine.slideClick(after);
+    refreshSlideUI();
+    refreshReadout();
+  }
+
+  /* 全部松开：失焦、切换示范或异常时使用，避免“卡音” */
+  function panic() {
+    demo.timers.forEach((id) => clearTimeout(id));
+    demo.timers = [];
+    if (state.demoPlaying) {
+      state.demoPlaying = false;
+      updateDemoButton();
+    }
+    heldCodes.clear();
+    slidePointerIds.clear();
+    slideSources.clear();
+    if (state.slide) {
+      state.slide = false;
+      engine.setSlide(false);
+    }
+    const pairs = [];
+    noteSources.forEach((set, id) => set.forEach((src) => pairs.push([id, src])));
+    pairs.forEach(([id, src]) => releaseNote(id, src));
+    pointerNotes.clear();
+    noteSources.clear();
+    engine.releaseAll();
+    refreshSlideUI();
+    refreshHoleUI();
+    refreshReadout();
+  }
+
+  /* ======================================================================
+     6. Demo phrase (auto-play)
+     ====================================================================== */
+  function updateDemoButton() {
+    el.demoBtn.classList.toggle('is-playing', state.demoPlaying);
+    el.demoBtn.setAttribute('aria-pressed', String(state.demoPlaying));
+    el.demoBtnLabel.textContent = state.demoPlaying ? '停止示范' : '试听乐句';
+    el.demoBtnSub.textContent = state.demoPlaying ? '正在演奏 · 点击可停止' : '一段带推杆滑音的示范';
+  }
+
+  function stopDemo() {
+    if (!state.demoPlaying) return;
+    state.demoPlaying = false;
+    demo.timers.forEach((id) => clearTimeout(id));
+    demo.timers = [];
+    releaseSourcesByPrefix('demo:');
+    setSlideSource('demo', false);
+    updateDemoButton();
+  }
+
+  function runDemoEvent(ev) {
+    if (!state.demoPlaying) return;
+    if (ev.type === 'slide') setSlideSource('demo', ev.value);
+    else if (ev.type === 'on') pressNote(ev.id, ev.token);
+    else if (ev.type === 'off') releaseNote(ev.id, ev.token);
+    else if (ev.type === 'end') stopDemo();
+  }
+
+  async function startDemo() {
+    if (!state.audioReady) {
+      try { await ensureStarted(); } catch (err) { return; }
+    }
+    panic();
+    state.demoPlaying = true;
+    updateDemoButton();
+    DEMO_EVENTS.forEach((ev) => {
+      const delay = Math.max(0, ev.t * 1000 + 30);
+      demo.timers.push(setTimeout(() => runDemoEvent(ev), delay));
+    });
+  }
+
+  /* ======================================================================
+     7. Physical keyboard
+     ====================================================================== */
+  function getKeyAction(code) {
+    const seen = KEY_ACTIONS.get(code);
+    if (seen) return seen;
+    if (SLIDE_CODES.has(code)) return { type: 'slide', code };
+    return null;
+  }
+
+  function applyKeyDown(action, code) {
+    if (state.demoPlaying) stopDemo();
+    if (action.type === 'note') {
+      pressNote(action.noteId, `kbd:${code}`);
+    } else if (action.type === 'slide') {
+      setSlideSource(`kbd:${code}`, true);
+    }
+  }
+
+  function applyKeyUp(action, code) {
+    if (action.type === 'note') {
+      releaseNote(action.noteId, `kbd:${code}`);
+    } else if (action.type === 'slide') {
+      setSlideSource(`kbd:${code}`, false);
+    }
+  }
+
+  function onKeyDown(e) {
+    if (e.key === 'Escape' && state.demoPlaying) {
+      e.preventDefault();
+      stopDemo();
+      return;
+    }
+    const action = getKeyAction(e.code);
+    if (!action) {
+      if (e.key !== 'Control' && e.key !== 'Meta' && e.key !== 'Alt' && e.key !== 'Shift') resumeAudioOnGesture();
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return; // 不拦截浏览器快捷键
+    e.preventDefault();
+    if (e.repeat) return;
+    if (heldCodes.has(e.code)) return;
+    heldCodes.add(e.code);
+    resumeAudioOnGesture();
+
+    if (!state.audioReady) {
+      ensureStarted().then(() => {
+        if (heldCodes.has(e.code)) applyKeyDown(action, e.code);
+      }).catch(() => { heldCodes.delete(e.code); });
+      return;
+    }
+    applyKeyDown(action, e.code);
+  }
+
+  function onKeyUp(e) {
+    const action = getKeyAction(e.code);
+    if (!action) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault();
+    if (!heldCodes.has(e.code)) return;
+    heldCodes.delete(e.code);
+    if (state.audioReady) applyKeyUp(action, e.code);
+  }
+
+  function bindKeyboard() {
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    window.addEventListener('keyup', onKeyUp, { capture: true });
+  }
+
+  /* ======================================================================
+     8. Pointer / touch input
+     ====================================================================== */
+  function onNotePointerDown(e) {
+    const btn = e.currentTarget;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    if (!state.audioReady) { ensureStarted().catch(() => {}); if (!state.audioReady) return; }
+    engine.resume();
+    if (state.demoPlaying) stopDemo();
+    const noteId = btn.dataset.noteId;
+
+    if (state.latch) {
+      const token = `latch:${noteId}`;
+      const set = noteSources.get(noteId);
+      if (set && set.has(token)) releaseNote(noteId, token);
+      else pressNote(noteId, token);
+      return;
+    }
+
+    const source = `ptr:${e.pointerId}`;
+    const existing = pointerNotes.get(e.pointerId);
+    if (existing) releaseNote(existing.noteId, existing.source);
+    try { btn.setPointerCapture(e.pointerId); } catch (err) { /* 某些浏览器不支持多点捕获 */ }
+    pointerNotes.set(e.pointerId, { noteId, source, btn });
+    pressNote(noteId, source);
+  }
+
+  function onNotePointerEnd(e) {
+    const entry = pointerNotes.get(e.pointerId);
+    if (!entry) return;
+    pointerNotes.delete(e.pointerId);
+    releaseNote(entry.noteId, entry.source);
+    try {
+      if (entry.btn.hasPointerCapture(e.pointerId)) entry.btn.releasePointerCapture(e.pointerId);
+    } catch (err) { /* noop */ }
+  }
+
+  function onSlidePointerDown(e) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    if (!state.audioReady) { ensureStarted().catch(() => {}); if (!state.audioReady) return; }
+    engine.resume();
+    if (state.demoPlaying) stopDemo();
+    try { el.slideBtn.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+    slidePointerIds.add(e.pointerId);
+    setSlideSource(`ptr-slide:${e.pointerId}`, true);
+  }
+
+  function onSlidePointerEnd(e) {
+    if (!slidePointerIds.has(e.pointerId)) return;
+    slidePointerIds.delete(e.pointerId);
+    setSlideSource(`ptr-slide:${e.pointerId}`, false);
+    try {
+      if (el.slideBtn.hasPointerCapture(e.pointerId)) el.slideBtn.releasePointerCapture(e.pointerId);
+    } catch (err) { /* noop */ }
+  }
+
+  function bindPointer() {
+    $$('.note-btn', el.holes).forEach((btn) => {
+      btn.addEventListener('pointerdown', onNotePointerDown);
+      btn.addEventListener('pointerup', onNotePointerEnd);
+      btn.addEventListener('pointercancel', onNotePointerEnd);
+      btn.addEventListener('lostpointercapture', onNotePointerEnd);
+      btn.addEventListener('contextmenu', (e) => e.preventDefault());
+    });
+    // 指针在按钮外松开时的兜底
+    window.addEventListener('pointerup', onNotePointerEnd);
+    window.addEventListener('pointercancel', onNotePointerEnd);
+
+    el.slideBtn.addEventListener('pointerdown', onSlidePointerDown);
+    el.slideBtn.addEventListener('pointerup', onSlidePointerEnd);
+    el.slideBtn.addEventListener('pointercancel', onSlidePointerEnd);
+    el.slideBtn.addEventListener('lostpointercapture', onSlidePointerEnd);
+    el.slideBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('pointerup', onSlidePointerEnd);
+    window.addEventListener('pointercancel', onSlidePointerEnd);
+  }
+
+  /* ======================================================================
+     9. Controls: sliders, latch, demo, notation, fullscreen
+     ====================================================================== */
+  function syncSlider(slider) {
+    const value = Number(slider.input.value);
+    slider.out.textContent = String(value);
+    slider.input.style.setProperty('--pct', `${value}%`);
+  }
+
+  function applyEngineSettings() {
+    engine.setVolume(Number(el.sliders.volume.input.value) / 100);
+    engine.setBrightness(Number(el.sliders.brightness.input.value) / 100);
+    engine.setReverb(Number(el.sliders.reverb.input.value) / 100);
+    engine.setVibrato(Number(el.sliders.vibrato.input.value) / 100);
+  }
+
+  function bindControls() {
+    const setters = {
+      volume: (v) => engine.setVolume(v),
+      brightness: (v) => engine.setBrightness(v),
+      reverb: (v) => engine.setReverb(v),
+      vibrato: (v) => engine.setVibrato(v),
+    };
+    Object.keys(el.sliders).forEach((key) => {
+      const slider = el.sliders[key];
+      syncSlider(slider);
+      slider.input.addEventListener('input', () => {
+        syncSlider(slider);
+        setters[key](Number(slider.input.value) / 100);
+      });
+    });
+
+    el.latchToggle.addEventListener('click', (event) => {
+      state.latch = !state.latch;
+      el.latchToggle.setAttribute('aria-checked', String(state.latch));
+      if (!state.latch) releaseSourcesByPrefix('latch:');
+      if (event.detail > 0) el.latchToggle.blur();
+    });
+
+    el.demoBtn.addEventListener('click', (event) => {
+      if (event.detail > 0) el.demoBtn.blur();
+      if (state.demoPlaying) stopDemo();
+      else startDemo();
+    });
+
+    updateFullscreenButton();
+    document.addEventListener('fullscreenchange', updateFullscreenButton);
+  }
+
+  function updateFullscreenButton() {
+    const active = Boolean(document.fullscreenElement);
+    el.fullscreenBtn.setAttribute('aria-label', active ? '退出全屏' : '进入全屏');
+    el.fullscreenBtn.title = active ? '退出全屏' : '全屏演奏';
+  }
+
+  function bindUtilityButtons() {
+    el.fullscreenBtn.addEventListener('click', async () => {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen();
+      } catch (err) { /* 用户取消或浏览器限制 */ }
+      if (el.fullscreenBtn) el.fullscreenBtn.blur();
+    });
+
+    $$('.notation-btn').forEach((btn) => {
+      btn.addEventListener('click', (event) => {
+        setNotation(btn.dataset.notation);
+        if (event.detail > 0) btn.blur();
+      });
+    });
+  }
+
+  function updateEngineBadge(stateName) {
+    if (stateName === 'running') setEngineBadge('音频引擎已就绪', 'live');
+    else if (stateName === 'interrupted') setEngineBadge('点按页面恢复声音', 'idle');
+    else if (stateName === 'closed') setEngineBadge('音频已关闭', 'error');
+    else setEngineBadge('点按或按键开启', 'idle');
+  }
+
+  /* 不设启动页 / 启动按钮：进页面就搭好音频图；若浏览器挂起上下文，第一次手势自动恢复 */
+  function ensureStarted() {
+    if (state.audioReady) { engine.resume(); return Promise.resolve(); }
+    try {
+      engine.setup();
+      engine.onStateChange = updateEngineBadge;
+      applyEngineSettings();
+      state.audioReady = true;
+      updateEngineBadge(engine.ctx ? engine.ctx.state : 'suspended');
+      engine.resume();
+      return Promise.resolve();
+    } catch (err) {
+      state.audioReady = false;
+      setEngineBadge('音频不可用', 'error');
+      return Promise.reject(err);
+    }
+  }
+
+  function resumeAudioOnGesture() {
+    if (!state.audioReady) { ensureStarted().catch(() => {}); return; }
+    engine.resume();
+  }
+
+  function bindAudioUnlock() {
+    const unlock = () => { resumeAudioOnGesture(); };
+    window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
+    window.addEventListener('keydown', unlock, { capture: true, passive: true });
+    window.addEventListener('touchstart', unlock, { capture: true, passive: true });
+  }
+
+  /* ======================================================================
+     10. Window-level safety: never leave a note ringing
+     ====================================================================== */
+  function bindWindowEvents() {
+    window.addEventListener('blur', () => { panic(); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) panic();
+    });
+    window.addEventListener('resize', () => {
+      refreshReadout();
+      resizeScope();
+    });
+    window.addEventListener('orientationchange', () => {
+      setTimeout(() => { refreshReadout(); resizeScope(); }, 180);
+    });
+  }
+
+  function setEngineBadge(text, mode) {
+    el.engineStatus.textContent = text;
+    el.enginePill.classList.toggle('is-live', mode === 'live');
+    el.enginePill.classList.toggle('is-error', mode === 'error');
+    el.enginePill.setAttribute('aria-label', `音频引擎：${text}`);
+    el.enginePill.title = `音频引擎：${text}`;
+  }
+
+  /* ======================================================================
+     11. Oscilloscope canvas (idle breathing line + live waveform)
+     ====================================================================== */
+  const scope = {
+    ctx: null,
+    w: 0,
+    h: 0,
+    dpr: 1,
+    data: new Uint8Array(2048),
+    gradient: null,
+    gradientW: 0,
+    raf: 0,
+    observer: null,
+    io: null,
+    visible: true,
+    lastDraw: 0,
+    reduceMotion: false,
+  };
+
+  function resizeScope() {
+    const canvas = el.scope;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(80, Math.round(rect.width));
+    const h = Math.max(24, Math.round(rect.height));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pixelW = Math.round(w * dpr);
+    const pixelH = Math.round(h * dpr);
+    if (canvas.width !== pixelW || canvas.height !== pixelH) {
+      canvas.width = pixelW;
+      canvas.height = pixelH;
+    }
+    scope.w = w;
+    scope.h = h;
+    scope.dpr = dpr;
+    scope.ctx = canvas.getContext('2d');
+  }
+
+  function drawScope(ts) {
+    scope.raf = requestAnimationFrame(drawScope);
+    const time = ts || 0;
+    if (!scope.visible) return;
+    // 每 28ms 最多绘制一帧（60Hz 下约 30fps），够用且把主线程留给按键与音频
+    if (time - scope.lastDraw < 28) return;
+    scope.lastDraw = time;
+
+    const ctx = scope.ctx;
+    if (!ctx || !scope.w || !scope.h) return;
+    const w = scope.w;
+    const h = scope.h;
+
+    ctx.setTransform(scope.dpr, 0, 0, scope.dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    // 淡网格：中线与四分线
+    ctx.save();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(255,255,255,.045)';
+    ctx.beginPath();
+    ctx.moveTo(0, h / 2 + 0.5);
+    ctx.lineTo(w, h / 2 + 0.5);
+    ctx.stroke();
+    ctx.setLineDash([2, 6]);
+    ctx.strokeStyle = 'rgba(255,255,255,.035)';
+    ctx.beginPath();
+    ctx.moveTo(w / 4 + 0.5, 0);
+    ctx.lineTo(w / 4 + 0.5, h);
+    ctx.moveTo((w * 3) / 4 + 0.5, 0);
+    ctx.lineTo((w * 3) / 4 + 0.5, h);
+    ctx.stroke();
+    ctx.restore();
+
+    let live = false;
+    const analyser = state.audioReady ? engine.analyser : null;
+    if (analyser) {
+      if (scope.data.length !== analyser.fftSize) scope.data = new Uint8Array(analyser.fftSize);
+      analyser.getByteTimeDomainData(scope.data);
+      let deviation = 0;
+      for (let i = 0; i < scope.data.length; i += 8) {
+        deviation = Math.max(deviation, Math.abs(scope.data[i] - 128));
+      }
+      live = deviation > 2;
+    }
+
+    if (!scope.gradient || scope.gradientW !== w) {
+      const gradient = ctx.createLinearGradient(0, 0, w, 0);
+      gradient.addColorStop(0, '#ffb454');
+      gradient.addColorStop(0.52, '#ffe2b1');
+      gradient.addColorStop(1, '#5fe3d0');
+      scope.gradient = gradient;
+      scope.gradientW = w;
+    }
+
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (live) {
+      const n = scope.data.length;
+      const points = Math.max(64, Math.min(220, Math.round(w / 2)));
+      const step = Math.max(1, Math.floor(n / points));
+      let first = true;
+      let lastX = 0;
+      let lastY = h / 2;
+      for (let i = 0; i < n; i += step) {
+        const x = (i / (n - 1)) * w;
+        const v = (scope.data[i] - 128) / 128;
+        const y = h / 2 + clamp(v * h * 0.74, -h * 0.46, h * 0.46);
+        if (first) { ctx.moveTo(x, y); first = false; } else { ctx.lineTo(x, y); }
+        lastX = x;
+        lastY = y;
+      }
+      if (lastX < w) ctx.lineTo(w, lastY);
+      // 用两层描边模拟辉光，避免每帧 shadowBlur 带来的高额绘制开销
+      ctx.strokeStyle = scope.gradient;
+      ctx.globalAlpha = 0.16;
+      ctx.lineWidth = 7;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    } else {
+      const amp = Math.min(2.6, h * 0.055);
+      const idleTime = scope.reduceMotion ? 0 : time;
+      for (let x = 0; x <= w; x += 4) {
+        const p = x / w;
+        const envelope = Math.pow(Math.sin(Math.PI * p), 0.8);
+        const y = h / 2
+          + Math.sin(p * 9.5 + idleTime * 0.0015) * amp * envelope
+          + Math.sin(p * 24 - idleTime * 0.0011) * amp * 0.32 * envelope;
+        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = 'rgba(255, 180, 84, .38)';
+      ctx.globalAlpha = 0.12;
+      ctx.lineWidth = 4.5;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function startScope() {
+    resizeScope();
+    if (typeof ResizeObserver !== 'undefined') {
+      scope.observer = new ResizeObserver(resizeScope);
+      scope.observer.observe(el.scope);
+    }
+    if (typeof IntersectionObserver !== 'undefined') {
+      scope.io = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => { scope.visible = entry.isIntersecting; });
+      }, { rootMargin: '120px' });
+      scope.io.observe(el.scope);
+    }
+    scope.reduceMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    scope.raf = requestAnimationFrame(drawScope);
+  }
+
+  /* ======================================================================
+     12. Boot
+     ====================================================================== */
+  function init() {
+    buildHarmonica();
+    bindAudioUnlock();
+    bindPointer();
+    bindKeyboard();
+    bindControls();
+    bindUtilityButtons();
+    bindWindowEvents();
+    el.demoBtn.setAttribute('aria-pressed', 'false');
+    syncNotationUI();
+    refreshSlideUI();
+    refreshHoleUI();
+    refreshReadout();
+    startScope();
+    ensureStarted().catch(() => {});
+  }
+
+  init();
+})();

@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#070a0f">
+  <meta name="description" content="CHROMATICA 半音阶电子口琴的键位表、简谱约定与触屏操作说明。">
+  <title>键位与记谱说明 · CHROMATICA</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='12' fill='%230d131b'/%3E%3Crect x='7' y='14' width='34' height='20' rx='8' fill='%23f3c57a'/%3E%3Cg fill='%230d131b'%3E%3Crect x='12' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='19' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='26' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='33' y='18' width='3.4' height='12' rx='1.7'/%3E%3C/g%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css?v=20261223b">
+  <script src="viewport.js?v=20261223b" defer></script>
+</head>
+<body class="page-guide">
+  <div class="ambient" aria-hidden="true">
+    <div class="orb orb-amber"></div>
+    <div class="orb orb-aqua"></div>
+    <div class="orb orb-violet"></div>
+    <div class="grid-plane"></div>
+    <div class="grain"></div>
+  </div>
+
+  <header class="topbar">
+    <a class="brand" href="index.html" aria-label="返回 CHROMATICA 演奏台">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 48 48" focusable="false">
+          <defs>
+            <linearGradient id="brandBrass" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#ffe3ad"/>
+              <stop offset=".5" stop-color="#eab467"/>
+              <stop offset="1" stop-color="#a56c2b"/>
+            </linearGradient>
+          </defs>
+          <rect x="3" y="10" width="42" height="28" rx="10" fill="url(#brandBrass)"/>
+          <rect x="3.75" y="10.75" width="40.5" height="26.5" rx="9.25" fill="none" stroke="rgba(255,255,255,.45)" stroke-width="1"/>
+          <g fill="#0b1119">
+            <rect x="9.5" y="17" width="4" height="14" rx="2"/>
+            <rect x="16.5" y="17" width="4" height="14" rx="2"/>
+            <rect x="23.5" y="17" width="4" height="14" rx="2"/>
+            <rect x="30.5" y="17" width="4" height="14" rx="2"/>
+            <rect x="37.5" y="17" width="4" height="14" rx="2"/>
+          </g>
+        </svg>
+      </span>
+      <span class="brand-text">
+        <span class="brand-name">CHROMATICA</span>
+        <span class="brand-sub">半音阶电子口琴</span>
+      </span>
+    </a>
+
+    <div class="topbar-right">
+      <a class="ghost-btn guide-back" href="index.html" aria-label="返回演奏台">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6"/></svg>
+        <span>返回演奏</span>
+      </a>
+      <button class="ghost-btn icon-only orient-btn" id="orientBtn" type="button" aria-label="手动横屏并锁定" title="手动横屏并锁定" aria-pressed="false" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.6" y="8.2" width="18.8" height="10" rx="2.6"/><path d="M5.8 5.6C8 2.6 16 2.6 18.2 5.6"/><path d="M18.3 2.8v2.9h-2.9"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="shell guide-page">
+    <section class="guide-hero" aria-labelledby="guideTitle">
+      <p class="eyebrow"><span class="eyebrow-rule"></span>GUIDE <span class="dot-sep">·</span> 12 HOLES / 48 NOTES</p>
+      <h1 id="guideTitle">键位与记谱说明</h1>
+      <p class="section-desc">C 调 Solo Tuning，12 孔 48 音。上排 <kbd>Q</kbd>–<kbd>]</kbd> 吹气，下排 <kbd>A</kbd>–<kbd>Enter</kbd> 吸气；按住发声、松开自然渐弱。每个键帽下方同时标出简谱与音名。</p>
+    </section>
+
+    <section class="guide-card" aria-label="12 孔键位表">
+      <p class="scroll-hint">← 左右滑动查看全部 12 孔 →</p>
+      <div class="guide-scroll">
+        <div class="guide-inner">
+          <div class="guide-row">
+            <div class="row-label blow"><span class="row-orb"></span><div><b>吹气</b><small>BLOW</small></div></div>
+            <div class="keyrow">
+              <div class="keycap blow">
+                <span class="key-hole">01</span>
+                <span class="key-main">Q</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"></span><span class="jp-core"><span class="jp-digit">1</span></span><span class="jp-dots"><i class="jp-dot"></i></span></span><span class="kg-sci">C4</span></span>
+              </div>
+              <div class="keycap blow">
+                <span class="key-hole">02</span>
+                <span class="key-main">W</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"></span><span class="jp-core"><span class="jp-digit">3</span></span><span class="jp-dots"><i class="jp-dot"></i></span></span><span class="kg-sci">E4</span></span>
+              </div>
+              <div class="keycap blow">
+                <span class="key-hole">03</span>
+                <span class="key-main">E</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"></span><span class="jp-core"><span class="jp-digit">5</span></span><span class="jp-dots"><i class="jp-dot"></i></span></span><span class="kg-sci">G4</span></span>
+              </div>
+              <div class="keycap blow">
+                <span class="key-hole">04</span>
+                <span class="key-main">R</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"></span><span class="jp-core"><span class="jp-digit">1</span></span><span class="jp-dots"></span></span><span class="kg-sci">C5</span></span>
+              </div>
+              <div class="keycap blow">
+                <span class="key-hole">05</span>
+                <span class="key-main">T</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"></span><span class="jp-core"><span class="jp-digit">1</span></span><span class="jp-dots"></span></span><span class="kg-sci">C5</span></span>
+              </div>
+              <div class="keycap blow">
+                <span class="key-hole">06</span>
+                <span class="key-main">Y</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"></span><span class="jp-core"><span class="jp-digit">3</span></span><span class="jp-dots"></span></span><span class="kg-sci">E5</span></span>
+              </div>
+              <div class="keycap blow">
+                <span class="key-hole">07</span>
+                <span class="key-main">U</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"></span><span class="jp-core"><span class="jp-digit">5</span></span><span class="jp-dots"></span></span><span class="kg-sci">G5</span></span>
+              </div>
+              <div class="keycap blow">
+                <span class="key-hole">08</span>
+                <span class="key-main">I</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"><i class="jp-dot"></i></span><span class="jp-core"><span class="jp-digit">1</span></span><span class="jp-dots"></span></span><span class="kg-sci">C6</span></span>
+              </div>
+              <div class="keycap blow">
+                <span class="key-hole">09</span>
+                <span class="key-main">O</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"><i class="jp-dot"></i></span><span class="jp-core"><span class="jp-digit">1</span></span><span class="jp-dots"></span></span><span class="kg-sci">C6</span></span>
+              </div>
+              <div class="keycap blow">
+                <span class="key-hole">10</span>
+                <span class="key-main">P</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"><i class="jp-dot"></i></span><span class="jp-core"><span class="jp-digit">3</span></span><span class="jp-dots"></span></span><span class="kg-sci">E6</span></span>
+              </div>
+              <div class="keycap blow">
+                <span class="key-hole">11</span>
+                <span class="key-main">[</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"><i class="jp-dot"></i></span><span class="jp-core"><span class="jp-digit">5</span></span><span class="jp-dots"></span></span><span class="kg-sci">G6</span></span>
+              </div>
+              <div class="keycap blow">
+                <span class="key-hole">12</span>
+                <span class="key-main">]</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"><i class="jp-dot"></i><i class="jp-dot"></i></span><span class="jp-core"><span class="jp-digit">1</span></span><span class="jp-dots"></span></span><span class="kg-sci">C7</span></span>
+              </div>
+            </div>
+          </div>
+          <div class="guide-row">
+            <div class="row-label draw"><span class="row-orb"></span><div><b>吸气</b><small>DRAW</small></div></div>
+            <div class="keyrow">
+              <div class="keycap draw">
+                <span class="key-hole">01</span>
+                <span class="key-main">A</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"></span><span class="jp-core"><span class="jp-digit">2</span></span><span class="jp-dots"><i class="jp-dot"></i></span></span><span class="kg-sci">D4</span></span>
+              </div>
+              <div class="keycap draw">
+                <span class="key-hole">02</span>
+                <span class="key-main">S</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"></span><span class="jp-core"><span class="jp-digit">4</span></span><span class="jp-dots"><i class="jp-dot"></i></span></span><span class="kg-sci">F4</span></span>
+              </div>
+              <div class="keycap draw">
+                <span class="key-hole">03</span>
+                <span class="key-main">D</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"></span><span class="jp-core"><span class="jp-digit">6</span></span><span class="jp-dots"><i class="jp-dot"></i></span></span><span class="kg-sci">A4</span></span>
+              </div>
+              <div class="keycap draw">
+                <span class="key-hole">04</span>
+                <span class="key-main">F</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"></span><span class="jp-core"><span class="jp-digit">7</span></span><span class="jp-dots"><i class="jp-dot"></i></span></span><span class="kg-sci">B4</span></span>
+              </div>
+              <div class="keycap draw">
+                <span class="key-hole">05</span>
+                <span class="key-main">G</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"></span><span class="jp-core"><span class="jp-digit">2</span></span><span class="jp-dots"></span></span><span class="kg-sci">D5</span></span>
+              </div>
+              <div class="keycap draw">
+                <span class="key-hole">06</span>
+                <span class="key-main">H</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"></span><span class="jp-core"><span class="jp-digit">4</span></span><span class="jp-dots"></span></span><span class="kg-sci">F5</span></span>
+              </div>
+              <div class="keycap draw">
+                <span class="key-hole">07</span>
+                <span class="key-main">J</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"></span><span class="jp-core"><span class="jp-digit">6</span></span><span class="jp-dots"></span></span><span class="kg-sci">A5</span></span>
+              </div>
+              <div class="keycap draw">
+                <span class="key-hole">08</span>
+                <span class="key-main">K</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"></span><span class="jp-core"><span class="jp-digit">7</span></span><span class="jp-dots"></span></span><span class="kg-sci">B5</span></span>
+              </div>
+              <div class="keycap draw">
+                <span class="key-hole">09</span>
+                <span class="key-main">L</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"><i class="jp-dot"></i></span><span class="jp-core"><span class="jp-digit">2</span></span><span class="jp-dots"></span></span><span class="kg-sci">D6</span></span>
+              </div>
+              <div class="keycap draw">
+                <span class="key-hole">10</span>
+                <span class="key-main">;</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"><i class="jp-dot"></i></span><span class="jp-core"><span class="jp-digit">4</span></span><span class="jp-dots"></span></span><span class="kg-sci">F6</span></span>
+              </div>
+              <div class="keycap draw">
+                <span class="key-hole">11</span>
+                <span class="key-main">&#39;</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"><i class="jp-dot"></i></span><span class="jp-core"><span class="jp-digit">6</span></span><span class="jp-dots"></span></span><span class="kg-sci">A6</span></span>
+              </div>
+              <div class="keycap draw">
+                <span class="key-hole">12</span>
+                <span class="key-main is-word">Enter</span>
+                <span class="key-note"><span class="jp"><span class="jp-dots"><i class="jp-dot"></i></span><span class="jp-core"><span class="jp-digit">7</span></span><span class="jp-dots"></span></span><span class="kg-sci">B6</span></span>
+              </div>
+            </div>
+          </div>
+          <div class="guide-row slide-row">
+            <div class="row-label slide"><span class="row-orb"></span><div><b>推杆</b><small>SLIDE +1</small></div></div>
+            <div class="slide-guide">
+              <div class="slide-keycap">
+                <span class="slide-key-glyph" aria-hidden="true">\</span>
+                <span class="slide-key-copy"><b>\ 或 、键 · 推杆按钮</b><small>按住升高半音，松开回落</small></span>
+              </div>
+              <p>按住它的同时吹 / 吸，正在响的音会平滑滑高半音，之后按下的音也直接升半音；上表每个音加 <b>♯</b> 就是推杆按下的音（如低音 1 → 低音♯1）。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-notes" aria-label="补充说明">
+      <article class="guide-note">
+        <h2>简谱约定</h2>
+        <p><b>C4 = 低音 1</b>（数字下加一点），C5 = 中音 1，C6 = 高音 1（上加一点），C7 = 倍高音 1（上加两点）。推杆升半音在数字前加 ♯，例如 C♯4 记作低音♯1。</p>
+      </article>
+      <article class="guide-note">
+        <h2>简谱 / 音名切换</h2>
+        <p>演奏页「正在发声」卡片右上角可以切换记谱方式，音孔、读数会一起变化，选择会保存在本机浏览器中。</p>
+      </article>
+      <article class="guide-note">
+        <h2>鼠标与触屏</h2>
+        <p>按住音孔发声、松开即停，支持多指同时按住多个音孔。打开「点按延音」后，点一下音孔保持发声，再点一下停止。</p>
+      </article>
+      <article class="guide-note">
+        <h2>更多</h2>
+        <p>「试听乐句」是一段带三次推杆滑音的 D 小调示范，按任意演奏键或 <kbd>Esc</kbd> 可停止。手机默认横屏显示；取消横屏锁定后，竖屏时全部 12 孔排成两排，演奏区固定在屏幕上方。顶栏的横屏按钮可在「锁定横屏」与「跟随手机方向」之间切换。</p>
+      </article>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-brand"><i aria-hidden="true"></i><span>CHROMATICA</span></div>
+    <p>12 孔 · 48 音 · Web Audio 实时合成</p>
+    <p class="footer-promo">by <a href="https://github.com/Cyan95" target="_blank" rel="noopener">Cyan95</a> · <a href="https://cyan95.cn/" target="_blank" rel="noopener">cyan95.cn</a></p>
+    <p class="footer-keys"><a class="footer-link" href="index.html">← 返回演奏台</a></p>
+  </footer>
+
+  <!-- 仅当键位表确实横向溢出时才显示“左右滑动”提示（考虑滚动条宽度、缩放与字号差异） -->
+  <script>
+    (() => {
+      const card = document.querySelector('.guide-card');
+      const scroller = card && card.querySelector('.guide-scroll');
+      if (!card || !scroller) return;
+      const sync = () => card.classList.toggle('is-scrollable', scroller.scrollWidth > scroller.clientWidth + 1);
+      sync();
+      if (window.ResizeObserver) new ResizeObserver(sync).observe(scroller);
+      window.addEventListener('resize', sync, { passive: true });
+    })();
+  </script>
+</body>
+</html>
