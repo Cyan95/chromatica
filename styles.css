@@ -831,18 +831,17 @@ body[data-notation="jianpu"] .readout-notes { --np-gap: 10px; }
   white-space: nowrap;
   transition: color .15s;
 }
-@media (hover: hover) and (pointer: fine) {
-  .note-btn.blow:hover {
-    border-color: rgba(255, 180, 84, .4);
-    background: linear-gradient(180deg, rgba(255, 180, 84, .14), rgba(255, 180, 84, .04));
-  }
-  .note-btn.blow:hover .note-name { color: var(--amber-hi); }
-  .note-btn.draw:hover {
-    border-color: rgba(95, 227, 208, .4);
-    background: linear-gradient(180deg, rgba(95, 227, 208, .13), rgba(95, 227, 208, .035));
-  }
-  .note-btn.draw:hover .note-name { color: var(--aqua-hi); }
+/* 音孔悬停由 JS 按真实鼠标位置加 .is-hover，避免触屏或指针捕获后旧音孔残留高亮 */
+.note-btn.blow.is-hover:not(.is-active) {
+  border-color: rgba(255, 180, 84, .4);
+  background: linear-gradient(180deg, rgba(255, 180, 84, .14), rgba(255, 180, 84, .04));
 }
+.note-btn.blow.is-hover:not(.is-active) .note-name { color: var(--amber-hi); }
+.note-btn.draw.is-hover:not(.is-active) {
+  border-color: rgba(95, 227, 208, .4);
+  background: linear-gradient(180deg, rgba(95, 227, 208, .13), rgba(95, 227, 208, .035));
+}
+.note-btn.draw.is-hover:not(.is-active) .note-name { color: var(--aqua-hi); }
 
 .note-btn.blow.is-active {
   border-color: #ffd28d;

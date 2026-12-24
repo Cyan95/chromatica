@@ -582,6 +582,21 @@
       Array.from(this.voices.keys()).forEach((id) => this.noteOff(id));
     }
 
+    /* 同一音高在相邻孔位重复（如 4/5 孔吹气都是 C5）时，滑动换孔只迁移声部，不重新起音 */
+    moveVoice(fromId, toId) {
+      if (!fromId || !toId || fromId === toId) return false;
+      const voice = this.voices.get(fromId);
+      const info = NOTE_BY_ID.get(toId);
+      if (!voice || !info || this.voices.has(toId)) return false;
+      this.voices.delete(fromId);
+      this.voices.set(toId, voice);
+      voice.noteId = toId;
+      if (voice.panner && this.ctx && typeof voice.panner.pan.setTargetAtTime === 'function') {
+        voice.panner.pan.setTargetAtTime(((info.hole - 6.5) / 5.5) * 0.34, this.ctx.currentTime, 0.03);
+      }
+      return true;
+    }
+
     /* ----- 推杆：让正在发声的每个音平滑滑到相邻半音 ----- */
     setSlide(on) {
       const next = Boolean(on);
@@ -1141,11 +1156,65 @@
     return btn && el.holes.contains(btn) ? btn : null;
   }
 
+  /* 相邻重复音（4/5 孔吹气 C5、8/9 孔吹气 C6）之间的窄缝也算作同一音的过渡区 */
+  function duplicateGapButtonAtPoint(previousId, x, y) {
+    const previousInfo = previousId ? NOTE_BY_ID.get(previousId) : null;
+    if (!previousInfo || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    const previousBtn = el.holes.querySelector(`.note-btn[data-note-id="${previousId}"]`);
+    if (!previousBtn) return null;
+    let partner = null;
+    $$('.note-btn', el.holes).forEach((btn) => {
+      const holeEl = btn.closest('.hole');
+      if (btn === previousBtn || (holeEl && holeEl.hidden)) return;
+      const info = NOTE_BY_ID.get(btn.dataset.noteId);
+      if (info && info.midi === previousInfo.midi) partner = btn;
+    });
+    if (!partner) return null;
+    const a = previousBtn.getBoundingClientRect();
+    const b = partner.getBoundingClientRect();
+    if (y < Math.min(a.top, b.top) || y > Math.max(a.bottom, b.bottom)) return null;
+    const leftBtn = a.left <= b.left ? previousBtn : partner;
+    const rightBtn = leftBtn === previousBtn ? partner : previousBtn;
+    const leftRect = leftBtn === previousBtn ? a : b;
+    const rightRect = rightBtn === previousBtn ? a : b;
+    const gapStart = leftRect.right;
+    const gapEnd = rightRect.left;
+    if (gapStart > gapEnd || gapEnd - gapStart > 24) return null;
+    if (x < gapStart || x > gapEnd) return null;
+    return x < (gapStart + gapEnd) / 2 ? leftBtn : rightBtn;
+  }
+
+  /* 指针操作时不让音孔保留焦点圈；键盘 Tab 聚焦仍由 :focus-visible 正常显示 */
+  function clearNoteFocus() {
+    const active = document.activeElement;
+    if (active && active.closest && active.closest('.note-btn')) active.blur();
+  }
+
+  /* 悬停高亮由 JS 跟随真实鼠标位置维护，不依赖可能粘滞的 CSS :hover */
+  let hoveredNoteBtn = null;
+  function setHoveredNoteBtn(btn) {
+    if (hoveredNoteBtn === btn) return;
+    if (hoveredNoteBtn) hoveredNoteBtn.classList.remove('is-hover');
+    hoveredNoteBtn = btn || null;
+    if (hoveredNoteBtn) hoveredNoteBtn.classList.add('is-hover');
+  }
+
+  function updateHoverHighlight(e) {
+    if (e.pointerType !== 'mouse' || pointerNotes.size > 0) {
+      setHoveredNoteBtn(null);
+      return;
+    }
+    setHoveredNoteBtn(noteButtonAtPoint(e.clientX, e.clientY));
+  }
+
   function onNotePointerDown(e) {
     const btn = e.currentTarget;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
     clearTextSelection();
+    clearNoteFocus();
+    setTimeout(clearNoteFocus, 0);
+    setHoveredNoteBtn(null);
     if (!state.audioReady) { ensureStarted().catch(() => {}); if (!state.audioReady) return; }
     engine.resume();
     if (state.demoPlaying) stopDemo();
@@ -1176,18 +1245,37 @@
   function onNotePointerMove(e) {
     const entry = pointerNotes.get(e.pointerId);
     if (!entry) return;
-    const btn = noteButtonAtPoint(e.clientX, e.clientY);
+    clearNoteFocus();
+    let btn = noteButtonAtPoint(e.clientX, e.clientY);
+    if (!btn && entry.noteId) btn = duplicateGapButtonAtPoint(entry.noteId, e.clientX, e.clientY);
     const noteId = btn ? btn.dataset.noteId : null;
     if (noteId === entry.noteId) return;
 
     const previousId = entry.noteId;
+    const info = noteId ? NOTE_BY_ID.get(noteId) : null;
+    const previousInfo = previousId ? NOTE_BY_ID.get(previousId) : null;
+    if (info && isHoleActive(info.hole) && previousInfo && previousInfo.midi === info.midi) {
+      // 相邻孔位实际是同一个音（如 4 孔吹气与 5 孔吹气都是 C5）：不重新起音，
+      // 只把指针来源和正在响的声部迁移到新孔位，滑动过程中声音保持连续
+      const prevSet = noteSources.get(previousId);
+      if (prevSet && prevSet.size === 1 && prevSet.has(entry.source) && engine.moveVoice(previousId, noteId)) {
+        prevSet.delete(entry.source);
+        noteSources.delete(previousId);
+        noteSources.set(noteId, new Set([entry.source]));
+        entry.noteId = noteId;
+        entry.btn = btn;
+        refreshHoleUI();
+        refreshReadout();
+        return;
+      }
+    }
+
     entry.noteId = null;
     entry.btn = null;
     // 换音时用很短的淡出，避免滑音过程中上一个音拖尾太久
     if (previousId) releaseNote(previousId, entry.source, true);
     if (!noteId) return;
 
-    const info = NOTE_BY_ID.get(noteId);
     if (!info || !isHoleActive(info.hole)) return;
     entry.noteId = noteId;
     entry.btn = btn;
@@ -1198,6 +1286,7 @@
     const entry = pointerNotes.get(e.pointerId);
     if (!entry) return;
     pointerNotes.delete(e.pointerId);
+    clearNoteFocus();
     if (entry.noteId) releaseNote(entry.noteId, entry.source);
     try {
       if (entry.captureBtn && entry.captureBtn.hasPointerCapture(e.pointerId)) entry.captureBtn.releasePointerCapture(e.pointerId);
@@ -1245,9 +1334,14 @@
       btn.addEventListener('contextmenu', (e) => e.preventDefault());
     });
     // pointermove / pointerup / pointercancel 统一在 window 上处理（命中用坐标计算）
-    window.addEventListener('pointermove', onNotePointerMove, { passive: true });
+    window.addEventListener('pointermove', (e) => {
+      onNotePointerMove(e);
+      updateHoverHighlight(e);
+    }, { passive: true });
     window.addEventListener('pointerup', onNotePointerEnd);
     window.addEventListener('pointercancel', onNotePointerEnd);
+    window.addEventListener('blur', () => { setHoveredNoteBtn(null); clearNoteFocus(); });
+    document.addEventListener('pointerleave', () => setHoveredNoteBtn(null));
 
     el.slideBtn.addEventListener('pointerdown', onSlidePointerDown);
     el.slideBtn.addEventListener('contextmenu', (e) => e.preventDefault());
