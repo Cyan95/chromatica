@@ -61,17 +61,44 @@
     return 'jianpu';
   }
 
-  /* 保留孔位：格式 "低音端-高音端"（如 "3-10"），默认完整 12 孔 */
+  /* 保留孔位：支持压缩区间，如 "3-10" 或 "1-5,7,9-12"；默认完整 12 孔 */
+  function parseHoleList(text) {
+    const holes = new Set();
+    String(text || '').split(',').forEach((part) => {
+      const token = part.trim();
+      if (!token) return;
+      const m = /^(\d{1,2})(?:\s*-\s*(\d{1,2}))?$/.exec(token);
+      if (!m) return;
+      const a = clamp(Number(m[1]), HOLE_MIN, HOLE_MAX);
+      const b = m[2] == null ? a : clamp(Number(m[2]), HOLE_MIN, HOLE_MAX);
+      const low = Math.min(a, b);
+      const high = Math.max(a, b);
+      for (let hole = low; hole <= high; hole += 1) holes.add(hole);
+    });
+    return holes;
+  }
+
+  function serializeHoleList(holes) {
+    const sorted = Array.from(holes).sort((a, b) => a - b);
+    const parts = [];
+    for (let i = 0; i < sorted.length; i += 1) {
+      const start = sorted[i];
+      let end = start;
+      while (i + 1 < sorted.length && sorted[i + 1] === end + 1) {
+        end = sorted[i + 1];
+        i += 1;
+      }
+      parts.push(start === end ? String(start) : `${start}-${end}`);
+    }
+    return parts.join(',');
+  }
+
   function loadHoleRange() {
     try {
-      const m = /^(\d{1,2})\s*-\s*(\d{1,2})$/.exec(window.localStorage.getItem(RANGE_STORAGE_KEY) || '');
-      if (m) {
-        const low = clamp(Number(m[1]), HOLE_MIN, HOLE_MAX);
-        const high = clamp(Number(m[2]), HOLE_MIN, HOLE_MAX);
-        if (low <= high) return { low, high };
-      }
+      const holes = parseHoleList(window.localStorage.getItem(RANGE_STORAGE_KEY));
+      if (holes.size > 0) return holes;
     } catch (err) { /* file:// 或隐私模式下 localStorage 可能不可用 */ }
-    return { low: HOLE_MIN, high: HOLE_MAX };
+    return new Set(HOLES.map((h) => h.hole));
   }
 
   function scientificLabel(midi) {
@@ -138,8 +165,7 @@
     readout: $('#readout'),
     nowNotes: $('#nowNotes'),
     notationSwitch: $('#notationSwitch'),
-    lowHole: $('#lowHole'),
-    highHole: $('#highHole'),
+    rangeStrip: $('#rangeStrip'),
     rangeReset: $('#rangeReset'),
     rangeSummary: $('#rangeSummary'),
     chipAir: $('#chipAir'),
@@ -232,7 +258,10 @@
   ];
 
   function isDemoAvailable() {
-    return state.range.low <= DEMO_LOW_HOLE && state.range.high >= DEMO_HIGH_HOLE;
+    for (let hole = DEMO_LOW_HOLE; hole <= DEMO_HIGH_HOLE; hole += 1) {
+      if (!state.range.has(hole)) return false;
+    }
+    return true;
   }
 
   function buildDemoEvents() {
@@ -649,29 +678,61 @@
   }
 
   function isHoleActive(hole) {
-    const n = Number(hole);
-    return n >= state.range.low && n <= state.range.high;
+    return state.range.has(Number(hole));
   }
 
-  function populateRangeSelects() {
-    if (!el.lowHole || !el.highHole) return;
-    HOLES.forEach((h) => {
-      const text = `${pad2(h.hole)} · ${scientificLabel(h.blowMidi)}/${scientificLabel(h.drawMidi)}`;
-      el.lowHole.add(new Option(text, String(h.hole)));
-      el.highHole.add(new Option(text, String(h.hole)));
+  function rangeBounds(holes) {
+    let low = HOLE_MAX;
+    let high = HOLE_MIN;
+    holes.forEach((hole) => {
+      if (hole < low) low = hole;
+      if (hole > high) high = hole;
     });
+    return { low, high };
+  }
+
+  function rangeHoleLabel(holes) {
+    const sorted = Array.from(holes).sort((a, b) => a - b);
+    const segments = [];
+    sorted.forEach((hole) => {
+      const last = segments[segments.length - 1];
+      if (last && hole === last.end + 1) last.end = hole;
+      else segments.push({ start: hole, end: hole });
+    });
+    return segments
+      .map((seg) => (seg.start === seg.end ? String(seg.start) : `${seg.start}–${seg.end}`))
+      .join('、');
   }
 
   function rangeSummaryText() {
-    const { low, high } = state.range;
-    const count = high - low + 1;
+    const holes = state.range;
+    const count = holes.size;
+    const { low, high } = rangeBounds(holes);
+    if (count !== high - low + 1) return `保留 ${count} 孔 · ${count * 4} 音`;
     const span = count === 1 ? `第 ${low} 孔` : `第 ${low}–${high} 孔`;
     return `${span} · ${count} 孔 ${count * 4} 音`;
   }
 
+  function buildRangeStrip() {
+    if (!el.rangeStrip) return;
+    const frag = document.createDocumentFragment();
+    HOLES.forEach((h) => {
+      const btn = document.createElement('button');
+      btn.className = 'range-hole';
+      btn.type = 'button';
+      btn.dataset.hole = String(h.hole);
+      btn.title = `第 ${h.hole} 孔 · 吹 ${scientificLabel(h.blowMidi)} / 吸 ${scientificLabel(h.drawMidi)}`;
+      btn.innerHTML = `<span class="range-hole-num">${h.hole}</span><span class="range-hole-ports" aria-hidden="true"><i></i><i></i></span>`;
+      frag.appendChild(btn);
+    });
+    el.rangeStrip.appendChild(frag);
+  }
+
   function syncRangeUI() {
-    const { low, high } = state.range;
-    const count = high - low + 1;
+    const holes = state.range;
+    const count = holes.size;
+    const { low, high } = rangeBounds(holes);
+    const contiguous = count === high - low + 1;
     // 手机竖屏两排布局：≤4 孔单排，5–12 孔尽量均分成两排，让剩余音孔明显变宽
     const compactCols = count <= 4 ? count : Math.ceil(count / 2);
     if (el.holes) {
@@ -681,42 +742,68 @@
         holeEl.hidden = !isHoleActive(holeEl.dataset.hole);
       });
     }
-    if (el.lowHole) el.lowHole.value = String(low);
-    if (el.highHole) el.highHole.value = String(high);
-    if (el.rangeReset) el.rangeReset.hidden = low === HOLE_MIN && high === HOLE_MAX;
+    if (el.rangeStrip) {
+      $$('.range-hole', el.rangeStrip).forEach((btn) => {
+        const hole = Number(btn.dataset.hole);
+        const kept = isHoleActive(hole);
+        btn.classList.toggle('is-kept', kept);
+        btn.setAttribute('aria-pressed', String(kept));
+        btn.setAttribute('aria-label', `第 ${hole} 孔，${kept ? '已保留' : '已取消'}，点按切换，按住拖动框选`);
+      });
+    }
+    if (el.rangeReset) el.rangeReset.hidden = count === HOLE_MAX;
     if (el.rangeSummary) {
       el.rangeSummary.textContent = rangeSummaryText();
-      el.rangeSummary.title = count === 12
+      el.rangeSummary.title = count === HOLE_MAX
         ? '完整 12 孔'
-        : `低音端舍弃 ${low - HOLE_MIN} 孔，高音端舍弃 ${HOLE_MAX - high} 孔；保留 ${count} 孔共 ${count * 4} 音`;
+        : `保留第 ${rangeHoleLabel(holes)} 孔；隐藏 ${HOLE_MAX - count} 孔；共 ${count} 孔 ${count * 4} 音`;
     }
     if (el.harmonica) {
-      el.harmonica.setAttribute('aria-label', count === 12
+      el.harmonica.setAttribute('aria-label', count === HOLE_MAX
         ? '十二孔半音阶口琴，上排吹气，下排吸气'
-        : `半音阶口琴，保留第 ${low} 至 ${high} 孔，共 ${count} 孔，上排吹气，下排吸气`);
+        : `半音阶口琴，保留第 ${rangeHoleLabel(holes)} 孔，共 ${count} 孔，上排吹气，下排吸气`);
     }
     if (el.harmonicaRange) {
-      const span = count === 1 ? pad2(low) : `${pad2(low)}–${pad2(high)}`;
+      const span = contiguous
+        ? (count === 1 ? pad2(low) : `${pad2(low)}–${pad2(high)}`)
+        : `${pad2(count)} KEPT`;
       el.harmonicaRange.textContent = `HOLES ${span}`;
     }
     updateDemoButton();
   }
 
-  function setHoleRange(low, high) {
-    const next = {
-      low: clamp(Math.round(low), HOLE_MIN, HOLE_MAX),
-      high: clamp(Math.round(high), HOLE_MIN, HOLE_MAX),
-    };
-    if (next.low === state.range.low && next.high === state.range.high) {
+  function applyKeptHoles(nextHoles) {
+    const sorted = Array.from(nextHoles).sort((a, b) => a - b);
+    if (sorted.length === 0) return false;
+    const current = Array.from(state.range).sort((a, b) => a - b);
+    if (sorted.length === current.length && sorted.every((hole, index) => hole === current[index])) {
       syncRangeUI();
-      return;
+      return false;
     }
-    // 改动孔位范围前先停掉所有音和示范，避免被隐藏的孔位还在发声
+    // 改动孔位前先停掉所有音和示范，避免被隐藏的孔位还在发声
     panic();
-    state.range = next;
-    try { window.localStorage.setItem(RANGE_STORAGE_KEY, `${next.low}-${next.high}`); } catch (err) { /* noop */ }
+    state.range = new Set(sorted);
+    try { window.localStorage.setItem(RANGE_STORAGE_KEY, serializeHoleList(state.range)); } catch (err) { /* noop */ }
     syncRangeUI();
     refreshReadout();
+    return true;
+  }
+
+  function setHoleRange(low, high) {
+    const next = new Set();
+    for (let hole = low; hole <= high; hole += 1) next.add(hole);
+    applyKeptHoles(next);
+  }
+
+  function toggleKeptHole(hole) {
+    const next = new Set(state.range);
+    if (next.has(hole)) {
+      if (next.size === 1) return; // 至少保留一个孔位
+      next.delete(hole);
+    } else {
+      next.add(hole);
+    }
+    applyKeptHoles(next);
   }
 
   function refreshReadout() {
@@ -1218,19 +1305,67 @@
   }
 
   function bindRangeControls() {
-    populateRangeSelects();
-    if (el.lowHole) {
-      el.lowHole.addEventListener('change', () => {
-        const low = Number(el.lowHole.value);
-        const high = Math.max(state.range.high, low);
-        setHoleRange(low, high);
+    buildRangeStrip();
+    if (el.rangeStrip) {
+      const findHoleEl = (target) => {
+        const holeEl = target && target.closest ? target.closest('.range-hole') : null;
+        return holeEl && el.rangeStrip.contains(holeEl) ? holeEl : null;
+      };
+      let drag = null;
+
+      const syncDragAtPoint = (event) => {
+        if (!drag || event.pointerId !== drag.pointerId) return;
+        const holeEl = findHoleEl(document.elementFromPoint(event.clientX, event.clientY));
+        if (!holeEl) return;
+        const hole = Number(holeEl.dataset.hole);
+        if (!Number.isFinite(hole)) return;
+        if (!drag.moved && hole !== drag.anchor) drag.moved = true;
+        drag.current = hole;
+        if (!drag.moved) return;
+        setHoleRange(Math.min(drag.anchor, hole), Math.max(drag.anchor, hole));
+      };
+
+      const finishRangeDrag = (event, cancelled) => {
+        if (!drag || event.pointerId !== drag.pointerId) return;
+        if (!cancelled) syncDragAtPoint(event);
+        const finished = drag;
+        drag = null;
+        if (cancelled) {
+          if (finished.moved) applyKeptHoles(finished.before);
+          return;
+        }
+        if (!finished.moved) toggleKeptHole(finished.anchor);
+      };
+
+      el.rangeStrip.addEventListener('pointerdown', (event) => {
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        if (drag) return;
+        const holeEl = findHoleEl(event.target);
+        if (!holeEl) return;
+        const hole = Number(holeEl.dataset.hole);
+        if (!Number.isFinite(hole)) return;
+        drag = {
+          pointerId: event.pointerId,
+          anchor: hole,
+          current: hole,
+          moved: false,
+          before: new Set(state.range),
+        };
+        clearTextSelection();
+        try { el.rangeStrip.setPointerCapture(event.pointerId); } catch (err) { /* noop */ }
+        event.preventDefault();
       });
-    }
-    if (el.highHole) {
-      el.highHole.addEventListener('change', () => {
-        const high = Number(el.highHole.value);
-        const low = Math.min(state.range.low, high);
-        setHoleRange(low, high);
+
+      window.addEventListener('pointermove', syncDragAtPoint, { passive: true });
+      window.addEventListener('pointerup', (event) => finishRangeDrag(event, false));
+      window.addEventListener('pointercancel', (event) => finishRangeDrag(event, true));
+
+      // 键盘 Enter / 空格与读屏触发 click（detail 为 0）；指针点击已在 pointerup 处理
+      el.rangeStrip.addEventListener('click', (event) => {
+        if (event.detail !== 0) return;
+        const holeEl = findHoleEl(event.target);
+        if (!holeEl) return;
+        toggleKeptHole(Number(holeEl.dataset.hole));
       });
     }
     if (el.rangeReset) {

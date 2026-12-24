@@ -7,8 +7,8 @@
   <meta name="description" content="CHROMATICA 半音阶电子口琴的键位表、简谱约定与触屏操作说明。">
   <title>键位与记谱说明 · CHROMATICA</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='12' fill='%230d131b'/%3E%3Crect x='7' y='14' width='34' height='20' rx='8' fill='%23f3c57a'/%3E%3Cg fill='%230d131b'%3E%3Crect x='12' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='19' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='26' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='33' y='18' width='3.4' height='12' rx='1.7'/%3E%3C/g%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css?v=20261223d">
-  <script src="viewport.js?v=20261223d" defer></script>
+  <link rel="stylesheet" href="styles.css?v=20261223e">
+  <script src="viewport.js?v=20261223e" defer></script>
 </head>
 <body class="page-guide">
   <div class="ambient" aria-hidden="true">
@@ -233,7 +233,7 @@
       </article>
       <article class="guide-note guide-note--wide">
         <h2>孔位范围（小屏更宽松）</h2>
-        <p>如果一首歌用不到最低或最高的几个孔，可以在演奏页控制台底部的「保留孔位」里选择低音端起始孔位与高音端结束孔位（例如只保留第 3–10 孔）。音孔会自动放大并重新排布，隐藏的孔位和对应键盘键不再发声；设置保存在本机并跨页面生效。「试听乐句」需要保留第 3–9 孔，否则按钮会提示并停用。</p>
+        <p>如果一首歌用不到其中几个孔，可以在演奏页控制台底部的「保留孔位」里直接点按迷你琴身上的音孔，单独保留或取消（至少保留 1 孔）；按住左右拖动可以一笔框选一段孔位（例如只保留第 3–10 孔）。音孔会自动放大并重新排布，隐藏的孔位和对应键盘键不再发声；设置保存在本机并跨页面生效。「试听乐句」需要同时保留第 3–9 孔，否则按钮会提示并停用。</p>
       </article>
     </section>
   </main>
@@ -258,31 +258,46 @@
         window.addEventListener('resize', syncScroll, { passive: true });
       }
 
+      const parseHoles = (text) => {
+        const holes = new Set();
+        String(text || '').split(',').forEach((part) => {
+          const m = /^(\d{1,2})(?:\s*-\s*(\d{1,2}))?$/.exec(part.trim());
+          if (!m) return;
+          const a = Math.min(12, Math.max(1, Number(m[1])));
+          const b = m[2] == null ? a : Math.min(12, Math.max(1, Number(m[2])));
+          for (let h = Math.min(a, b); h <= Math.max(a, b); h += 1) holes.add(h);
+        });
+        return holes;
+      };
+      const holeListLabel = (holes) => {
+        const sorted = Array.from(holes).sort((a, b) => a - b);
+        const segs = [];
+        sorted.forEach((h) => {
+          const last = segs[segs.length - 1];
+          if (last && h === last.end + 1) last.end = h;
+          else segs.push({ start: h, end: h });
+        });
+        return segs.map((s) => (s.start === s.end ? String(s.start) : `${s.start}–${s.end}`)).join('、');
+      };
       const syncRange = () => {
-        let low = 1;
-        let high = 12;
+        let holes = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
         try {
-          const m = /^(\d{1,2})\s*-\s*(\d{1,2})$/.exec(window.localStorage.getItem('chromatica:holeRange') || '');
-          if (m) {
-            const lo = Math.min(12, Math.max(1, Number(m[1])));
-            const hi = Math.min(12, Math.max(1, Number(m[2])));
-            if (lo <= hi) { low = lo; high = hi; }
-          }
+          const stored = parseHoles(window.localStorage.getItem('chromatica:holeRange'));
+          if (stored.size > 0) holes = stored;
         } catch (err) { /* 隐私模式下显示完整 12 孔 */ }
-        const trimmed = low !== 1 || high !== 12;
+        const trimmed = holes.size !== 12;
         document.querySelectorAll('.keyrow').forEach((row) => {
           Array.from(row.children).forEach((cap, index) => {
-            const hole = index + 1;
-            cap.classList.toggle('is-out-of-range', hole < low || hole > high);
+            cap.classList.toggle('is-out-of-range', !holes.has(index + 1));
           });
         });
         const noteEl = document.getElementById('guideRangeNote');
         if (noteEl) {
           noteEl.hidden = !trimmed;
           if (trimmed) {
-            const count = high - low + 1;
-            const span = count === 1 ? `第 ${low} 孔` : `第 ${low}–${high} 孔`;
-            noteEl.innerHTML = `演奏页当前只启用 <b>${span}</b>（${count} 孔 ${count * 4} 音），未启用的孔位已淡化。<a href="index.html">去演奏页控制台调整 →</a>`;
+            const count = holes.size;
+            const span = count === 1 ? `第 ${Array.from(holes)[0]} 孔` : `第 ${holeListLabel(holes)} 孔`;
+            noteEl.innerHTML = `演奏页当前只启用 <b>${span}</b>（${count} 孔 ${count * 4} 音），未启用的孔位已淡化。<a href="index.html">去演奏页迷你琴身调整 →</a>`;
           }
         }
         syncScroll();

@@ -628,9 +628,12 @@ body[data-notation="jianpu"] .readout-notes { --np-gap: 10px; }
   -webkit-tap-highlight-color: transparent;
   transition: transform .16s var(--ease-out), box-shadow .22s, border-color .22s, background .22s, color .22s;
 }
-.slide-btn:hover {
-  border-color: rgba(182, 156, 255, .56);
-  transform: translateY(-1px);
+/* 仅有真正悬停能力的鼠标 / 触控板才启用 hover 高亮，避免触屏滑动换音后旧音孔残留“粘滞高亮” */
+@media (hover: hover) and (pointer: fine) {
+  .slide-btn:hover {
+    border-color: rgba(182, 156, 255, .56);
+    transform: translateY(-1px);
+  }
 }
 .slide-btn.is-active {
   border-color: #e6dbff;
@@ -828,16 +831,18 @@ body[data-notation="jianpu"] .readout-notes { --np-gap: 10px; }
   white-space: nowrap;
   transition: color .15s;
 }
-.note-btn.blow:hover {
-  border-color: rgba(255, 180, 84, .4);
-  background: linear-gradient(180deg, rgba(255, 180, 84, .14), rgba(255, 180, 84, .04));
+@media (hover: hover) and (pointer: fine) {
+  .note-btn.blow:hover {
+    border-color: rgba(255, 180, 84, .4);
+    background: linear-gradient(180deg, rgba(255, 180, 84, .14), rgba(255, 180, 84, .04));
+  }
+  .note-btn.blow:hover .note-name { color: var(--amber-hi); }
+  .note-btn.draw:hover {
+    border-color: rgba(95, 227, 208, .4);
+    background: linear-gradient(180deg, rgba(95, 227, 208, .13), rgba(95, 227, 208, .035));
+  }
+  .note-btn.draw:hover .note-name { color: var(--aqua-hi); }
 }
-.note-btn.blow:hover .note-name { color: var(--amber-hi); }
-.note-btn.draw:hover {
-  border-color: rgba(95, 227, 208, .4);
-  background: linear-gradient(180deg, rgba(95, 227, 208, .13), rgba(95, 227, 208, .035));
-}
-.note-btn.draw:hover .note-name { color: var(--aqua-hi); }
 
 .note-btn.blow.is-active {
   border-color: #ffd28d;
@@ -1064,7 +1069,7 @@ body[data-notation="jianpu"] .readout-notes { --np-gap: 10px; }
   font-variant-numeric: tabular-nums;
 }
 
-/* 保留孔位设置：低音端 / 高音端各选一个孔位，只保留中间范围 */
+/* 保留孔位设置：图形化迷你琴身，点按开关孔位，按住左右拖动框选一段范围 */
 .range-setting {
   grid-column: 1 / -1;
   min-width: 0;
@@ -1118,57 +1123,91 @@ body[data-notation="jianpu"] .readout-notes { --np-gap: 10px; }
   transition: background .18s, border-color .18s;
 }
 .range-reset:hover { border-color: rgba(255, 180, 84, .6); background: rgba(255, 180, 84, .16); }
-.range-controls {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: end;
-  gap: 6px 8px;
+.range-body {
+  padding: 7px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 13px;
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, .016) 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, #232c37 0%, #151c25 12%, #0c1219 55%, #080c11 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1), inset 0 -1px 0 rgba(0, 0, 0, .55), 0 10px 20px -16px rgba(0, 0, 0, .9);
 }
-.range-field {
+.range-strip {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 4px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.range-hole {
+  position: relative;
   display: flex;
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: 4px;
   min-width: 0;
-  color: var(--dim);
-  font-size: 10px;
-  letter-spacing: .04em;
-  line-height: 1.2;
-  cursor: pointer;
-}
-.range-field select {
-  width: 100%;
-  min-width: 0;
-  height: 32px;
-  padding: 0 26px 0 10px;
+  height: 44px;
+  padding: 4px 0 5px;
   appearance: none;
   -webkit-appearance: none;
-  border: 1px solid var(--line-strong);
+  border: 1px solid rgba(255, 255, 255, .09);
   border-radius: 9px;
-  background:
-    linear-gradient(45deg, transparent 50%, var(--muted) 50%) calc(100% - 14px) 13px / 5px 5px no-repeat,
-    linear-gradient(135deg, var(--muted) 50%, transparent 50%) calc(100% - 9px) 13px / 5px 5px no-repeat,
-    rgba(255, 255, 255, .045);
-  color: #ede7dc;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .05), rgba(255, 255, 255, .012));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05), inset 0 -7px 12px rgba(0, 0, 0, .32);
+  color: rgba(255, 255, 255, .32);
   cursor: pointer;
-  color-scheme: dark;
-  transition: border-color .18s, box-shadow .18s;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  pointer-events: auto;
+  transition: background .16s, border-color .16s, color .16s, box-shadow .16s, transform .12s;
 }
-.range-field select:hover { border-color: rgba(255, 180, 84, .5); }
-.range-field select:focus-visible {
-  outline: none;
-  border-color: rgba(255, 180, 84, .65);
-  box-shadow: 0 0 0 2px rgba(255, 180, 84, .25);
-}
-.range-field select option { background: #111821; color: #f4efe6; }
-.range-sep {
-  align-self: end;
-  padding-bottom: 8px;
-  color: var(--dim);
-  font-size: 12px;
+.range-hole-num {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
+  pointer-events: none;
+}
+.range-hole-ports {
+  display: flex;
+  gap: 3px;
+  pointer-events: none;
+}
+.range-hole-ports i {
+  width: 4px;
+  height: 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .12);
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, .5);
+  transition: background .16s, box-shadow .16s;
+}
+.range-hole.is-kept {
+  border-color: rgba(255, 196, 112, .72);
+  background: linear-gradient(180deg, rgba(255, 205, 134, .34), rgba(255, 150, 60, .14) 82%);
+  color: #fff4df;
+  box-shadow: 0 0 16px -4px rgba(255, 160, 60, .55), inset 0 1px 0 rgba(255, 255, 255, .3);
+}
+.range-hole.is-kept .range-hole-ports i:first-child {
+  background: linear-gradient(180deg, #ffd28d, #ffa94d);
+  box-shadow: 0 0 7px rgba(255, 170, 70, .65);
+}
+.range-hole.is-kept .range-hole-ports i:last-child {
+  background: linear-gradient(180deg, #8bf1e3, #2ec9b8);
+  box-shadow: 0 0 7px rgba(70, 220, 200, .6);
+}
+.range-hole:active { transform: scale(.96); }
+.range-hole:focus-visible {
+  outline: none;
+  border-color: rgba(255, 180, 84, .85);
+  box-shadow: 0 0 0 2px rgba(255, 180, 84, .28);
+}
+@media (hover: hover) and (pointer: fine) {
+  .range-hole:hover { border-color: rgba(255, 255, 255, .24); color: rgba(255, 255, 255, .62); }
+  .range-hole.is-kept:hover { border-color: rgba(255, 216, 158, .92); color: #fff6e6; }
 }
 .range-desc {
   margin: 6px 0 0;
