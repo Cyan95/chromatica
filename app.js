@@ -165,7 +165,17 @@
     readout: $('#readout'),
     nowNotes: $('#nowNotes'),
     notationSwitch: $('#notationSwitch'),
-    rangeStrip: $('#rangeStrip'),
+    settingsBtn: $('#settingsBtn'),
+    settingsOverlay: $('#settingsOverlay'),
+    settingsBackdrop: $('#settingsBackdrop'),
+    settingsPanel: $('#settingsPanel'),
+    settingsClose: $('#settingsClose'),
+    editRangeBtn: $('#editRangeBtn'),
+    rangeEditBar: $('#rangeEditBar'),
+    rangeEditSummary: $('#rangeEditSummary'),
+    rangeEditReset: $('#rangeEditReset'),
+    rangeEditDone: $('#rangeEditDone'),
+    rangeEditOpen: $('#rangeEditOpen'),
     rangeReset: $('#rangeReset'),
     rangeSummary: $('#rangeSummary'),
     chipAir: $('#chipAir'),
@@ -674,6 +684,7 @@
     demoPlaying: false,
     notation: loadNotation(),
     range: loadHoleRange(),
+    rangeEditing: false,
   };
   const heldCodes = new Set();
   const noteSources = new Map(); // noteId -> Set<source>
@@ -728,60 +739,51 @@
     return `${span} · ${count} 孔 ${count * 4} 音`;
   }
 
-  function buildRangeStrip() {
-    if (!el.rangeStrip) return;
-    const frag = document.createDocumentFragment();
-    HOLES.forEach((h) => {
-      const btn = document.createElement('button');
-      btn.className = 'range-hole';
-      btn.type = 'button';
-      btn.dataset.hole = String(h.hole);
-      btn.title = `第 ${h.hole} 孔 · 吹 ${scientificLabel(h.blowMidi)} / 吸 ${scientificLabel(h.drawMidi)}`;
-      btn.innerHTML = `<span class="range-hole-num">${h.hole}</span><span class="range-hole-ports" aria-hidden="true"><i></i><i></i></span>`;
-      frag.appendChild(btn);
-    });
-    el.rangeStrip.appendChild(frag);
-  }
-
   function syncRangeUI() {
     const holes = state.range;
+    const editing = Boolean(state.rangeEditing);
     const count = holes.size;
     const { low, high } = rangeBounds(holes);
     const contiguous = count === high - low + 1;
-    // 手机竖屏两排布局：≤4 孔单排，5–12 孔尽量均分成两排，让剩余音孔明显变宽
-    const compactCols = count <= 4 ? count : Math.ceil(count / 2);
+    // 手机竖屏两排布局：编辑时总是展示全部 12 孔；平时 ≤4 孔单排，5–12 孔尽量均分两排
+    const compactCols = editing ? 6 : (count <= 4 ? count : Math.ceil(count / 2));
+    const displayCols = editing ? HOLE_MAX : count;
     if (el.holes) {
-      el.holes.style.setProperty('--hole-count', String(count));
+      el.holes.style.setProperty('--hole-count', String(displayCols));
       el.holes.style.setProperty('--hole-cols-compact', String(compactCols));
       $$('.hole', el.holes).forEach((holeEl) => {
-        holeEl.hidden = !isHoleActive(holeEl.dataset.hole);
-      });
-    }
-    if (el.rangeStrip) {
-      $$('.range-hole', el.rangeStrip).forEach((btn) => {
-        const hole = Number(btn.dataset.hole);
+        const hole = Number(holeEl.dataset.hole);
         const kept = isHoleActive(hole);
-        btn.classList.toggle('is-kept', kept);
-        btn.setAttribute('aria-pressed', String(kept));
-        btn.setAttribute('aria-label', `第 ${hole} 孔，${kept ? '已保留' : '已取消'}，点按切换，按住拖动框选`);
+        holeEl.hidden = !editing && !kept;
+        holeEl.classList.toggle('is-range-kept', editing && kept);
+        holeEl.classList.toggle('is-range-off', editing && !kept);
       });
     }
     if (el.rangeReset) el.rangeReset.hidden = count === HOLE_MAX;
+    if (el.rangeEditReset) el.rangeEditReset.hidden = count === HOLE_MAX;
+    const summary = rangeSummaryText();
     if (el.rangeSummary) {
-      el.rangeSummary.textContent = rangeSummaryText();
+      el.rangeSummary.textContent = summary;
       el.rangeSummary.title = count === HOLE_MAX
         ? '完整 12 孔'
         : `保留第 ${rangeHoleLabel(holes)} 孔；隐藏 ${HOLE_MAX - count} 孔；共 ${count} 孔 ${count * 4} 音`;
     }
+    if (el.rangeEditSummary) el.rangeEditSummary.textContent = summary;
+    if (el.editRangeBtn) el.editRangeBtn.hidden = editing;
+    if (el.rangeEditBar) el.rangeEditBar.hidden = !editing;
+    document.body.classList.toggle('range-editing', editing);
     if (el.harmonica) {
-      el.harmonica.setAttribute('aria-label', count === HOLE_MAX
-        ? '十二孔半音阶口琴，上排吹气，下排吸气'
-        : `半音阶口琴，保留第 ${rangeHoleLabel(holes)} 孔，共 ${count} 孔，上排吹气，下排吸气`);
+      el.harmonica.classList.toggle('is-editing', editing);
+      el.harmonica.setAttribute('aria-label', editing
+        ? `编辑保留孔位，当前保留第 ${rangeHoleLabel(holes)} 孔，共 ${count} 孔；点按音孔保留或取消，按住拖动可框选一段孔位`
+        : (count === HOLE_MAX
+          ? '十二孔半音阶口琴，上排吹气，下排吸气'
+          : `半音阶口琴，保留第 ${rangeHoleLabel(holes)} 孔，共 ${count} 孔，上排吹气，下排吸气`));
     }
     if (el.harmonicaRange) {
-      const span = contiguous
-        ? (count === 1 ? pad2(low) : `${pad2(low)}–${pad2(high)}`)
-        : `${pad2(count)} KEPT`;
+      const span = editing
+        ? `${pad2(count)} KEPT`
+        : (contiguous ? (count === 1 ? pad2(low) : `${pad2(low)}–${pad2(high)}`) : `${pad2(count)} KEPT`);
       el.harmonicaRange.textContent = `HOLES ${span}`;
     }
     updateDemoButton();
@@ -819,6 +821,18 @@
       next.add(hole);
     }
     applyKeptHoles(next);
+  }
+
+  function setRangeEditing(on) {
+    const next = Boolean(on);
+    if (state.rangeEditing === next) return;
+    state.rangeEditing = next;
+    if (next) {
+      setHoveredNoteBtn(null);
+      clearNoteFocus();
+      panic();
+    }
+    syncRangeUI();
   }
 
   function refreshReadout() {
@@ -1092,6 +1106,20 @@
   }
 
   function onKeyDown(e) {
+    if (state.rangeEditing) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setRangeEditing(false);
+      }
+      return;
+    }
+    if (settingsOpen) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeSettings();
+      }
+      return;
+    }
     if (e.key === 'Escape' && state.demoPlaying) {
       e.preventDefault();
       stopDemo();
@@ -1199,8 +1227,13 @@
     if (hoveredNoteBtn) hoveredNoteBtn.classList.add('is-hover');
   }
 
+  function pointInHolesArea(x, y) {
+    const rect = el.holes.getBoundingClientRect();
+    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+  }
+
   function updateHoverHighlight(e) {
-    if (e.pointerType !== 'mouse' || pointerNotes.size > 0) {
+    if (state.rangeEditing || e.pointerType !== 'mouse' || pointerNotes.size > 0) {
       setHoveredNoteBtn(null);
       return;
     }
@@ -1208,6 +1241,7 @@
   }
 
   function onNotePointerDown(e) {
+    if (state.rangeEditing) return;
     const btn = e.currentTarget;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
@@ -1250,6 +1284,11 @@
     if (!btn && entry.noteId) btn = duplicateGapButtonAtPoint(entry.noteId, e.clientX, e.clientY);
     const noteId = btn ? btn.dataset.noteId : null;
     if (noteId === entry.noteId) return;
+    if (!btn && entry.noteId) {
+      // 滑过相邻音孔之间、上下吹/吸按钮之间的孔口或缝隙时，保持上一个音不断；
+      // 只有离开整个音孔网格（琴体外、铭牌等）才收音
+      if (pointInHolesArea(e.clientX, e.clientY)) return;
+    }
 
     const previousId = entry.noteId;
     const info = noteId ? NOTE_BY_ID.get(noteId) : null;
@@ -1294,6 +1333,7 @@
   }
 
   function onSlidePointerDown(e) {
+    if (state.rangeEditing) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
     clearTextSelection();
@@ -1365,6 +1405,72 @@
     engine.setVibrato(Number(el.sliders.vibrato.input.value) / 100);
   }
 
+  let settingsOpen = false;
+  let settingsReturnFocus = null;
+
+  function openSettings() {
+    if (settingsOpen) return;
+    setRangeEditing(false);
+    settingsReturnFocus = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+    settingsOpen = true;
+    if (el.settingsOverlay) el.settingsOverlay.hidden = false;
+    document.body.classList.add('settings-open');
+    if (el.settingsBtn) el.settingsBtn.setAttribute('aria-expanded', 'true');
+    requestAnimationFrame(() => {
+      resizeScope();
+      if (el.settingsClose) el.settingsClose.focus({ preventScroll: true });
+    });
+  }
+
+  function closeSettings(options = {}) {
+    if (!settingsOpen) return;
+    settingsOpen = false;
+    if (el.settingsOverlay) el.settingsOverlay.hidden = true;
+    document.body.classList.remove('settings-open');
+    if (el.settingsBtn) el.settingsBtn.setAttribute('aria-expanded', 'false');
+    const restore = options.restoreFocus !== false ? settingsReturnFocus : null;
+    settingsReturnFocus = null;
+    if (restore && typeof restore.focus === 'function' && !restore.hidden) {
+      try { restore.focus({ preventScroll: true }); } catch (err) { restore.focus(); }
+    }
+  }
+
+  function bindSettings() {
+    if (!el.settingsBtn || !el.settingsOverlay) return;
+    el.settingsBtn.addEventListener('click', (event) => {
+      if (settingsOpen) closeSettings({ restoreFocus: false });
+      else openSettings();
+      if (event.detail > 0) el.settingsBtn.blur();
+    });
+    if (el.settingsClose) {
+      el.settingsClose.addEventListener('click', (event) => {
+        closeSettings({ restoreFocus: false });
+        if (event.detail > 0) el.settingsClose.blur();
+      });
+    }
+    if (el.settingsBackdrop) {
+      el.settingsBackdrop.addEventListener('click', () => closeSettings({ restoreFocus: false }));
+    }
+    window.addEventListener('keydown', (e) => {
+      if (!settingsOpen || e.key !== 'Tab') return;
+      const focusables = $$('button:not([disabled]):not([hidden]), input:not([disabled]), a[href]', el.settingsPanel)
+        .filter((node) => node.offsetParent !== null);
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey) {
+        if (active === first || !el.settingsPanel.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !el.settingsPanel.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    });
+  }
+
   function bindControls() {
     const setters = {
       volume: (v) => engine.setVolume(v),
@@ -1399,11 +1505,37 @@
   }
 
   function bindRangeControls() {
-    buildRangeStrip();
-    if (el.rangeStrip) {
+    if (el.editRangeBtn) {
+      el.editRangeBtn.addEventListener('click', (event) => {
+        if (event.detail > 0) el.editRangeBtn.blur();
+        setRangeEditing(true);
+      });
+    }
+    if (el.rangeEditDone) {
+      el.rangeEditDone.addEventListener('click', (event) => {
+        if (event.detail > 0) el.rangeEditDone.blur();
+        setRangeEditing(false);
+      });
+    }
+    const resetRange = (event) => {
+      setHoleRange(HOLE_MIN, HOLE_MAX);
+      if (event && event.currentTarget && event.detail > 0) event.currentTarget.blur();
+    };
+    if (el.rangeReset) el.rangeReset.addEventListener('click', resetRange);
+    if (el.rangeEditReset) el.rangeEditReset.addEventListener('click', resetRange);
+    if (el.rangeEditOpen) {
+      el.rangeEditOpen.addEventListener('click', (event) => {
+        if (event.detail > 0) el.rangeEditOpen.blur();
+        closeSettings({ restoreFocus: false });
+        setRangeEditing(true);
+      });
+    }
+
+    // 直接在演奏台琴面上编辑保留孔位：点按开关，按住左右拖动框选一段
+    if (el.harmonica && el.holes) {
       const findHoleEl = (target) => {
-        const holeEl = target && target.closest ? target.closest('.range-hole') : null;
-        return holeEl && el.rangeStrip.contains(holeEl) ? holeEl : null;
+        const holeEl = target && target.closest ? target.closest('.hole') : null;
+        return holeEl && el.holes.contains(holeEl) ? holeEl : null;
       };
       let drag = null;
 
@@ -1424,6 +1556,9 @@
         if (!cancelled) syncDragAtPoint(event);
         const finished = drag;
         drag = null;
+        try {
+          if (el.holes.hasPointerCapture(event.pointerId)) el.holes.releasePointerCapture(event.pointerId);
+        } catch (err) { /* noop */ }
         if (cancelled) {
           if (finished.moved) applyKeptHoles(finished.before);
           return;
@@ -1431,7 +1566,8 @@
         if (!finished.moved) toggleKeptHole(finished.anchor);
       };
 
-      el.rangeStrip.addEventListener('pointerdown', (event) => {
+      el.holes.addEventListener('pointerdown', (event) => {
+        if (!state.rangeEditing) return;
         if (event.pointerType === 'mouse' && event.button !== 0) return;
         if (drag) return;
         const holeEl = findHoleEl(event.target);
@@ -1446,7 +1582,8 @@
           before: new Set(state.range),
         };
         clearTextSelection();
-        try { el.rangeStrip.setPointerCapture(event.pointerId); } catch (err) { /* noop */ }
+        clearNoteFocus();
+        try { el.holes.setPointerCapture(event.pointerId); } catch (err) { /* noop */ }
         event.preventDefault();
       });
 
@@ -1455,17 +1592,12 @@
       window.addEventListener('pointercancel', (event) => finishRangeDrag(event, true));
 
       // 键盘 Enter / 空格与读屏触发 click（detail 为 0）；指针点击已在 pointerup 处理
-      el.rangeStrip.addEventListener('click', (event) => {
-        if (event.detail !== 0) return;
+      el.holes.addEventListener('click', (event) => {
+        if (!state.rangeEditing || event.detail !== 0) return;
         const holeEl = findHoleEl(event.target);
         if (!holeEl) return;
+        event.preventDefault();
         toggleKeptHole(Number(holeEl.dataset.hole));
-      });
-    }
-    if (el.rangeReset) {
-      el.rangeReset.addEventListener('click', (event) => {
-        setHoleRange(HOLE_MIN, HOLE_MAX);
-        if (event.detail > 0) el.rangeReset.blur();
       });
     }
   }
@@ -1725,6 +1857,7 @@
     bindPointer();
     bindKeyboard();
     bindControls();
+    bindSettings();
     bindUtilityButtons();
     bindWindowEvents();
     el.demoBtn.setAttribute('aria-pressed', 'false');

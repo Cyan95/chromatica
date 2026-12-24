@@ -7,9 +7,9 @@
   <meta name="description" content="CHROMATICA 半音阶电子口琴：用键盘 Q–] 吹气、A–Enter 吸气、\ 推杆，在浏览器里实时合成 12 孔 48 音。">
   <title>CHROMATICA · 半音阶电子口琴</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='12' fill='%230d131b'/%3E%3Crect x='7' y='14' width='34' height='20' rx='8' fill='%23f3c57a'/%3E%3Cg fill='%230d131b'%3E%3Crect x='12' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='19' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='26' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='33' y='18' width='3.4' height='12' rx='1.7'/%3E%3C/g%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css?v=20261224a">
-  <script src="viewport.js?v=20261224a" defer></script>
-  <script src="app.js?v=20261224a" defer></script>
+  <link rel="stylesheet" href="styles.css?v=20261224b">
+  <script src="viewport.js?v=20261224b" defer></script>
+  <script src="app.js?v=20261224b" defer></script>
 </head>
 <body class="page-play">
   <div class="ambient" aria-hidden="true">
@@ -53,6 +53,10 @@
         <span class="pulse-dot" aria-hidden="true"></span>
         <span id="engineStatus">引擎待启动</span>
       </div>
+      <button class="ghost-btn" id="settingsBtn" type="button" aria-label="打开设置" aria-haspopup="dialog" aria-controls="settingsOverlay" aria-expanded="false" title="音色与演奏设置">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg>
+        <span>设置</span>
+      </button>
       <a class="ghost-btn" id="guideLink" href="guide.html" aria-label="键位与记谱说明">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2.9-1.2 1.8"/><circle cx="12" cy="16.8" r=".7" fill="currentColor" stroke="none"/></svg>
         <span>说明</span>
@@ -99,10 +103,28 @@
     <section class="stage-card" aria-label="演奏台">
       <div class="stage-head">
         <div class="stage-heading"><span class="live-dot" aria-hidden="true"></span><span>PERFORMANCE DECK</span><span class="slash">/</span><span>演奏台</span></div>
-        <div class="stage-legend" aria-hidden="true">
-          <span class="legend blow"><i></i>吹气</span>
-          <span class="legend draw"><i></i>吸气</span>
-          <span class="legend slide"><i></i>推杆</span>
+        <div class="stage-head-right">
+          <button class="stage-edit-btn" id="editRangeBtn" type="button" aria-label="编辑保留孔位" title="直接在上方琴面编辑保留孔位">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3Z"/><path d="M13.5 7.5l3 3"/></svg>
+            <span>编辑孔位</span>
+          </button>
+          <div class="stage-legend" aria-hidden="true">
+            <span class="legend blow"><i></i>吹气</span>
+            <span class="legend draw"><i></i>吸气</span>
+            <span class="legend slide"><i></i>推杆</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="range-edit-bar" id="rangeEditBar" hidden>
+        <div class="range-edit-copy">
+          <b>编辑保留孔位</b>
+          <span id="rangeEditSummary">第 1–12 孔 · 12 孔 48 音</span>
+          <em>点按音孔保留 / 取消，按住左右拖动框选（至少保留 1 孔）</em>
+        </div>
+        <div class="range-edit-actions">
+          <button class="range-reset" id="rangeEditReset" type="button" hidden>恢复 12 孔</button>
+          <button class="range-done" id="rangeEditDone" type="button">完成</button>
         </div>
       </div>
 
@@ -129,12 +151,26 @@
       </div>
 
       <div class="stage-foot">
-        <p class="stage-tip"><span class="tip-mark">TIP</span>按住音符上下滑动切换吹 / 吸、左右滑动连续换孔；另一只手按住推杆即可带半音滑音。</p>
+        <p class="stage-tip"><span class="tip-mark">TIP</span>按住音符上下滑动切换吹 / 吸、左右滑动连续换孔；滑过音孔间隙会保持上一个音，另一只手按住推杆即可带半音滑音。</p>
         <p class="stage-state" id="stageSlideState"><i></i><span>SLIDE OFF · 原位</span></p>
       </div>
     </section>
+  </main>
 
-    <section class="console" aria-label="音色与演奏控制">
+  <div class="settings-overlay" id="settingsOverlay" hidden>
+    <div class="settings-backdrop" id="settingsBackdrop" aria-hidden="true"></div>
+    <section class="console settings-panel" id="settingsPanel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" tabindex="-1">
+      <div class="settings-head">
+        <div class="settings-title">
+          <p class="settings-kicker">SETTINGS</p>
+          <h2 id="settingsTitle">音色与演奏设置</h2>
+        </div>
+        <button class="settings-close" id="settingsClose" type="button" aria-label="关闭设置">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          <span>关闭</span>
+        </button>
+      </div>
+
       <div class="scope-box">
         <div class="scope-head"><span class="scope-title">WAVEFORM</span><span id="scopeState">静候气流</span></div>
         <canvas id="scope" aria-hidden="true"></canvas>
@@ -162,13 +198,11 @@
             <span class="range-title" id="rangeSettingTitle"><b>保留孔位</b><small>HOLE RANGE</small></span>
             <span class="range-meta">
               <output class="range-summary" id="rangeSummary">第 1–12 孔 · 12 孔 48 音</output>
+              <button class="range-edit-open" id="rangeEditOpen" type="button">编辑琴面</button>
               <button class="range-reset" id="rangeReset" type="button" hidden>恢复 12 孔</button>
             </span>
           </div>
-          <div class="range-body">
-            <div class="range-strip" id="rangeStrip" role="group" aria-label="点按音孔可单独保留或取消，按住左右拖动可框选一段孔位"></div>
-          </div>
-          <p class="range-desc">直接点按迷你琴身上的音孔，单独保留或取消（至少保留 1 孔）；按住左右拖动可一笔框选一段孔位。隐藏的孔位与对应键盘键不发声，留下的孔位会在手机琴身上自动放大。</p>
+          <p class="range-desc">点按「编辑琴面」或演奏台上的「编辑孔位」，直接在上方琴面点按音孔，单独保留或取消（至少保留 1 孔）；按住左右拖动可一笔框选一段孔位。隐藏的孔位与对应键盘键不发声，留下的孔位会在手机琴身上自动放大。</p>
         </div>
       </div>
 
@@ -193,7 +227,7 @@
       </div>
       <p class="console-credit">by <a href="https://github.com/Cyan95" target="_blank" rel="noopener">Cyan95</a> · <a href="https://cyan95.cn/" target="_blank" rel="noopener">cyan95.cn</a></p>
     </section>
-  </main>
+  </div>
 
   <footer class="site-footer site-footer--slim">
     <div class="footer-brand"><i aria-hidden="true"></i><span>CHROMATICA</span></div>
