@@ -317,6 +317,7 @@
       this.brightness = 0.55;
       this.reverb = 0.28;
       this.vibrato = 0.35;
+      this.shakeVibrato = 0;
       this.waveA = null;
       this.waveB = null;
       this.noiseBuffer = null;
@@ -327,6 +328,7 @@
       this.wet = null;
       this.master = null;
       this.analyser = null;
+      this.vibratoLfo = null;
       this.vibratoLfoGain = null;
       this.onStateChange = null;
     }
@@ -413,7 +415,9 @@
       this.wet = wet;
       this.master = master;
       this.analyser = analyser;
+      this.vibratoLfo = lfo;
       this.vibratoLfoGain = lfoGain;
+      this.applyVibrato(0.01);
     }
 
     makeReedWave(ctx, harmonics) {
@@ -666,7 +670,23 @@
     }
     setVibrato(v) {
       this.vibrato = clamp(v, 0, 1);
-      if (this.vibratoLfoGain) this.vibratoLfoGain.gain.setTargetAtTime(this.vibrato * 15, this.ctx.currentTime, 0.04);
+      this.applyVibrato(0.04);
+    }
+    setShakeVibrato(v) {
+      const next = clamp(v, 0, 1);
+      if (Math.abs(next - this.shakeVibrato) < 0.004) return;
+      this.shakeVibrato = next;
+      this.applyVibrato(0.045);
+    }
+    /* 全局颤音 LFO：设置里的常驻颤音 + 触屏抖动颤音叠加；抖动时略微加快颤动频率 */
+    applyVibrato(timeConstant) {
+      if (!this.ready || !this.ctx || !this.vibratoLfoGain) return;
+      const now = this.ctx.currentTime;
+      const cents = this.vibrato * 15 + this.shakeVibrato * 48;
+      this.vibratoLfoGain.gain.setTargetAtTime(cents, now, timeConstant);
+      if (this.vibratoLfo) {
+        this.vibratoLfo.frequency.setTargetAtTime(5.1 + this.shakeVibrato * 1.25, now, Math.max(0.06, timeConstant * 1.5));
+      }
     }
   }
 
@@ -692,6 +712,108 @@
   const slidePointerIds = new Set();
   const pointerNotes = new Map(); // pointerId -> { noteId, source, btn, captureBtn }（noteId 为 null 表示手指在音孔外）
   const demo = { timers: [] };
+
+  /* ----- 触屏抖动颤音：按住音孔快速来回抖动手指时，按抖动能量叠加额外颤音 ----- */
+  const SHAKE_WINDOW_MS = 220;
+  const shakeState = { timer: 0, lastTick: 0, applied: 0, active: false };
+
+  function isTouchLikePointer(e) {
+    return e.pointerType === 'touch' || e.pointerType === 'pen';
+  }
+
+  function createShakeTrack(e) {
+    if (!isTouchLikePointer(e)) return null;
+    return { samples: [{ x: e.clientX, y: e.clientY, t: performance.now() }], energy: 0 };
+  }
+
+  function resetShakeTrack(entry, x, y) {
+    if (!entry.shake) return;
+    entry.shake.samples = [{ x, y, t: performance.now() }];
+    entry.shake.energy = 0;
+  }
+
+  function trackShakeMove(entry, e) {
+    const track = entry.shake;
+    if (!track) return;
+    const now = performance.now();
+    const samples = track.samples;
+    const last = samples[samples.length - 1];
+    if (last && e.clientX === last.x && e.clientY === last.y) return;
+    samples.push({ x: e.clientX, y: e.clientY, t: now });
+    while (samples.length && now - samples[0].t > SHAKE_WINDOW_MS) samples.shift();
+    if (samples.length < 3) return;
+    let path = 0;
+    for (let i = 1; i < samples.length; i += 1) {
+      path += Math.hypot(samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y);
+    }
+    const first = samples[0];
+    const tail = samples[samples.length - 1];
+    const net = Math.hypot(tail.x - first.x, tail.y - first.y);
+    // 路径很长但净位移很小 = 来回抖动；单纯滑过音孔时 path - net 接近 0
+    const raw = clamp((path - net - 10) / 30, 0, 1);
+    if (raw <= 0) return;
+    if (raw > track.energy) track.energy += (raw - track.energy) * 0.6;
+    else track.energy += (raw - track.energy) * 0.25;
+    ensureShakeTick();
+    syncShakeOutput();
+  }
+
+  function currentShakeEnergy() {
+    let max = 0;
+    pointerNotes.forEach((entry) => {
+      if (entry.noteId && entry.shake) max = Math.max(max, entry.shake.energy);
+    });
+    return clamp(max, 0, 1);
+  }
+
+  function syncShakeOutput() {
+    const energy = currentShakeEnergy();
+    const active = energy > 0.08;
+    const target = active ? energy : 0;
+    if (active === shakeState.active && Math.abs(target - shakeState.applied) <= 0.01) return;
+    shakeState.active = active;
+    shakeState.applied = target;
+    engine.setShakeVibrato(target);
+    document.body.classList.toggle('shake-vibrato', active);
+  }
+
+  function ensureShakeTick() {
+    if (shakeState.timer) return;
+    shakeState.lastTick = performance.now();
+    const tick = () => {
+      const now = performance.now();
+      const dt = Math.min(0.08, Math.max(0.008, (now - shakeState.lastTick) / 1000));
+      shakeState.lastTick = now;
+      let any = false;
+      pointerNotes.forEach((entry) => {
+        if (!entry.shake || entry.shake.energy <= 0) return;
+        entry.shake.energy *= Math.exp(-dt / 0.24);
+        if (entry.shake.energy < 0.008) entry.shake.energy = 0;
+        if (entry.shake.energy > 0) any = true;
+      });
+      syncShakeOutput();
+      if (any) {
+        shakeState.timer = setTimeout(tick, 32);
+      } else {
+        shakeState.timer = 0;
+      }
+    };
+    shakeState.timer = setTimeout(tick, 32);
+  }
+
+  function clearShake() {
+    if (shakeState.timer) {
+      clearTimeout(shakeState.timer);
+      shakeState.timer = 0;
+    }
+    pointerNotes.forEach((entry) => { if (entry.shake) entry.shake.energy = 0; });
+    if (shakeState.active || shakeState.applied !== 0) {
+      shakeState.active = false;
+      shakeState.applied = 0;
+      engine.setShakeVibrato(0);
+    }
+    document.body.classList.remove('shake-vibrato');
+  }
 
   function setChipText(chip, text) {
     const span = chip.querySelector('span');
@@ -1018,6 +1140,7 @@
     const pairs = [];
     noteSources.forEach((set, id) => set.forEach((src) => pairs.push([id, src])));
     pairs.forEach(([id, src]) => releaseNote(id, src));
+    clearShake();
     pointerNotes.clear();
     noteSources.clear();
     engine.releaseAll();
@@ -1271,7 +1394,7 @@
     // 尽量把起始音孔捕获为指针捕获目标；部分浏览器在按住鼠标移动时会提前释放捕获，
     // 所以滑动换音与松手收音只依赖 window 上的 pointermove / pointerup / pointercancel
     try { btn.setPointerCapture(e.pointerId); } catch (err) { /* 某些浏览器不支持多点捕获 */ }
-    pointerNotes.set(e.pointerId, { noteId, source, btn, captureBtn: btn });
+    pointerNotes.set(e.pointerId, { noteId, source, btn, captureBtn: btn, shake: createShakeTrack(e) });
     pressNote(noteId, source);
   }
 
@@ -1279,6 +1402,8 @@
   function onNotePointerMove(e) {
     const entry = pointerNotes.get(e.pointerId);
     if (!entry) return;
+    // 先记录触屏抖动，再处理滑动换音；同一音孔内的小幅来回移动不会触发换音
+    trackShakeMove(entry, e);
     clearNoteFocus();
     let btn = noteButtonAtPoint(e.clientX, e.clientY);
     if (!btn && entry.noteId) btn = duplicateGapButtonAtPoint(entry.noteId, e.clientX, e.clientY);
@@ -1289,6 +1414,7 @@
       // 只有离开整个音孔网格（琴体外、铭牌等）才收音
       if (pointInHolesArea(e.clientX, e.clientY)) return;
     }
+    resetShakeTrack(entry, e.clientX, e.clientY);
 
     const previousId = entry.noteId;
     const info = noteId ? NOTE_BY_ID.get(noteId) : null;
@@ -1325,6 +1451,7 @@
     const entry = pointerNotes.get(e.pointerId);
     if (!entry) return;
     pointerNotes.delete(e.pointerId);
+    syncShakeOutput();
     clearNoteFocus();
     if (entry.noteId) releaseNote(entry.noteId, entry.source);
     try {

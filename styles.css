@@ -969,6 +969,17 @@ body.range-editing .hole.is-range-off .hole-num { color: rgba(255, 255, 255, .2)
   opacity: .55;
 }
 .note-btn.is-latched::after { opacity: 1; width: 6px; height: 6px; }
+/* 触屏抖动颤音激活时，正在响的音孔轻微脉冲与摆动作为视觉反馈 */
+body.shake-vibrato .note-btn.is-active { animation: shake-pulse .18s ease-in-out infinite alternate; }
+body.shake-vibrato .note-btn.is-active .note-name { animation: shake-wiggle .14s ease-in-out infinite alternate; }
+@keyframes shake-pulse {
+  from { filter: brightness(1); }
+  to { filter: brightness(1.16); }
+}
+@keyframes shake-wiggle {
+  from { transform: translateX(-1.5px); }
+  to { transform: translateX(1.5px); }
+}
 
 .hole-port {
   position: relative;
