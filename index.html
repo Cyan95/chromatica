@@ -7,9 +7,9 @@
   <meta name="description" content="CHROMATICA 电子口琴：半音阶 12 孔 48 音与蓝调 10 孔 20 音，用键盘或触屏吹吸演奏，实时 Web Audio 合成。">
   <title>CHROMATICA · 半音阶电子口琴</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='12' fill='%230d131b'/%3E%3Crect x='7' y='14' width='34' height='20' rx='8' fill='%23f3c57a'/%3E%3Cg fill='%230d131b'%3E%3Crect x='12' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='19' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='26' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='33' y='18' width='3.4' height='12' rx='1.7'/%3E%3C/g%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css?v=20261225a">
-  <script src="viewport.js?v=20261225a" defer></script>
-  <script src="app.js?v=20261225a" defer></script>
+  <link rel="stylesheet" href="styles.css?v=20261225b">
+  <script src="viewport.js?v=20261225b" defer></script>
+  <script src="app.js?v=20261225b" defer></script>
 </head>
 <body class="page-play">
   <div class="ambient" aria-hidden="true">
@@ -150,6 +150,11 @@
         </div>
       </div>
 
+      <div class="scope-box" id="scopeBox">
+        <div class="scope-head"><span class="scope-title">WAVEFORM</span><span id="scopeState">静候气流</span></div>
+        <canvas id="scope" aria-hidden="true"></canvas>
+      </div>
+
       <div class="stage-foot">
         <p class="stage-tip"><span class="tip-mark">TIP</span><span id="stageTipText">按住音符上下滑动切换吹 / 吸、左右滑动连续换孔；滑过音孔间隙会保持上一个音，触屏按住音孔快速抖动可加颤音，另一只手按住推杆即可带半音滑音。</span></p>
         <p class="stage-state" id="stageSlideState"><i></i><span>SLIDE OFF · 原位</span></p>
@@ -180,11 +185,6 @@
           </div>
         </div>
         <p class="instrument-desc" id="instrumentDesc">12 孔半音阶口琴（Solo Tuning，C 调）：吹吸共 48 音，每个音都能按住推杆或 \ 键升高半音；键盘为吹气 Q–]、吸气 A–Enter。</p>
-      </div>
-
-      <div class="scope-box">
-        <div class="scope-head"><span class="scope-title">WAVEFORM</span><span id="scopeState">静候气流</span></div>
-        <canvas id="scope" aria-hidden="true"></canvas>
       </div>
 
       <div class="controls-grid">
@@ -239,6 +239,8 @@
       <p class="console-credit">by <a href="https://github.com/Cyan95" target="_blank" rel="noopener">Cyan95</a> · <a href="https://cyan95.cn/" target="_blank" rel="noopener">cyan95.cn</a></p>
     </section>
   </div>
+
+  <div class="note-fx-layer" id="noteFxLayer" aria-hidden="true"></div>
 
   <footer class="site-footer site-footer--slim">
     <div class="footer-brand"><i aria-hidden="true"></i><span>CHROMATICA</span></div>

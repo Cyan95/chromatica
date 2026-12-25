@@ -307,6 +307,7 @@
     demoBtnSub: $('#demoBtnSub'),
     scope: $('#scope'),
     scopeState: $('#scopeState'),
+    noteFxLayer: $('#noteFxLayer'),
     sliders: {
       volume: { input: $('#volume'), out: $('#volumeOut') },
       brightness: { input: $('#brightness'), out: $('#brightnessOut') },
@@ -1317,11 +1318,154 @@
     }
   }
 
+  /* ======================================================================
+     5.1 Hold-note pop particles (按住音符时向外蹦出的音符 / 光点)
+     ====================================================================== */
+  const noteFx = {
+    active: new Map(),
+    timer: 0,
+    glyphs: ['♪', '♫', '♩', '✦'],
+  };
+
+  function prefersReducedMotion() {
+    return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+
+  /* 在强制横屏里 body 被旋转 90°，粒子层也在旋转容器内，需要把视口坐标换算成容器内坐标 */
+  function fxLayerPoint(clientX, clientY) {
+    if (document.documentElement.classList.contains('force-landscape')) {
+      return { x: clientY, y: window.innerWidth - clientX };
+    }
+    return { x: clientX, y: clientY };
+  }
+
+  function removeFxNode(node) {
+    if (node && node.parentNode) node.parentNode.removeChild(node);
+  }
+
+  function spawnNoteFx(btn, options = {}) {
+    const layer = el.noteFxLayer;
+    if (!layer || !btn || !btn.isConnected || prefersReducedMotion()) return;
+    const rect = btn.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const bw = btn.offsetWidth || rect.width;
+    const bh = btn.offsetHeight || rect.height;
+    const center = fxLayerPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    const small = Math.min(bw, bh);
+    const kind = options.kind || 'glyph';
+    const node = document.createElement('span');
+    const activeClasses = ['note-fx', `is-${kind}`];
+    if (btn.classList.contains('blow')) activeClasses.push('is-blow');
+    else activeClasses.push('is-draw');
+    if (state.slide) activeClasses.push('is-mod');
+    node.className = activeClasses.join(' ');
+    node.setAttribute('aria-hidden', 'true');
+
+    let duration = 620;
+    let delay = 0;
+    let jitterX = 0;
+    let jitterY = 0;
+
+    if (kind === 'ring') {
+      const dir = options.angle != null ? options.angle : Math.random() * Math.PI * 2;
+      const startR = small * 0.12;
+      jitterX = Math.cos(dir) * startR;
+      jitterY = Math.sin(dir) * startR;
+      duration = 460;
+      node.style.setProperty('--fx-w', `${Math.round(bw * 0.86)}px`);
+      node.style.setProperty('--fx-h', `${Math.round(bh * 0.86)}px`);
+      node.style.setProperty('--fx-dur', `${duration}ms`);
+    } else {
+      const angle = options.angle != null ? options.angle : Math.random() * Math.PI * 2;
+      const dist = Math.max(bw, bh) * (0.5 + Math.random() * 0.55) + 16;
+      const dx = Math.cos(angle) * dist;
+      const dy = Math.sin(angle) * dist;
+      const startR = Math.random() * small * 0.2;
+      jitterX = Math.cos(angle) * startR;
+      jitterY = Math.sin(angle) * startR;
+      duration = 540 + Math.round(Math.random() * 220);
+      delay = Math.round(Math.random() * 30);
+      const rot = Math.round((Math.random() < 0.5 ? -1 : 1) * (50 + Math.random() * 100));
+      node.style.setProperty('--fx-dx', `${dx.toFixed(1)}px`);
+      node.style.setProperty('--fx-dy', `${dy.toFixed(1)}px`);
+      node.style.setProperty('--fx-mx', `${(dx * 0.26).toFixed(1)}px`);
+      node.style.setProperty('--fx-my', `${(dy * 0.26).toFixed(1)}px`);
+      node.style.setProperty('--fx-lx', `${(dx * 0.84).toFixed(1)}px`);
+      node.style.setProperty('--fx-ly', `${(dy * 0.84).toFixed(1)}px`);
+      node.style.setProperty('--fx-r1', `${Math.round(rot * 0.35)}deg`);
+      node.style.setProperty('--fx-r2', `${Math.round(rot * 0.8)}deg`);
+      node.style.setProperty('--fx-rot', `${rot}deg`);
+      node.style.setProperty('--fx-dur', `${duration}ms`);
+      if (delay) node.style.animationDelay = `${delay}ms`;
+      if (kind === 'dot') {
+        node.style.setProperty('--fx-dot', `${(3.5 + Math.random() * 2.5).toFixed(1)}px`);
+      } else {
+        node.textContent = noteFx.glyphs[Math.floor(Math.random() * noteFx.glyphs.length)];
+        node.style.setProperty('--fx-font', `${Math.round(11 + Math.random() * 6)}px`);
+      }
+    }
+
+    node.style.left = `${(center.x + jitterX).toFixed(1)}px`;
+    node.style.top = `${(center.y + jitterY).toFixed(1)}px`;
+    node.addEventListener('animationend', () => removeFxNode(node), { once: true });
+    window.setTimeout(() => removeFxNode(node), duration + delay + 220);
+    layer.appendChild(node);
+  }
+
+  function spawnNoteFxBurst(btn) {
+    if (!btn || !btn.isConnected) return;
+    // 每次起音先弹出一圈光环，再向四周蹦出几颗音符 / 光点
+    spawnNoteFx(btn, { kind: 'ring' });
+    const count = prefersReducedMotion() ? 0 : 4;
+    const base = Math.random() * Math.PI * 2;
+    for (let i = 0; i < count; i += 1) {
+      const kind = i === 2 ? 'dot' : 'glyph';
+      spawnNoteFx(btn, { kind, angle: base + (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.5 });
+    }
+  }
+
+  function noteFxTick() {
+    const btns = Array.from(noteFx.active.values()).filter((btn) => btn && btn.isConnected && btn.classList.contains('is-active'));
+    if (!btns.length || prefersReducedMotion()) return;
+    const budget = Math.min(3, btns.length);
+    const start = Math.floor(Math.random() * btns.length);
+    for (let i = 0; i < budget; i += 1) {
+      const btn = btns[(start + i) % btns.length];
+      spawnNoteFx(btn, { kind: Math.random() < 0.18 ? 'dot' : 'glyph' });
+    }
+  }
+
+  function syncNoteFx(activeMap) {
+    activeMap.forEach((btn, id) => {
+      if (!noteFx.active.has(id)) spawnNoteFxBurst(btn);
+    });
+    noteFx.active = activeMap;
+    if (activeMap.size > 0 && !noteFx.timer) {
+      noteFx.timer = window.setInterval(noteFxTick, 95);
+    } else if (activeMap.size === 0 && noteFx.timer) {
+      window.clearInterval(noteFx.timer);
+      noteFx.timer = 0;
+    }
+  }
+
+  function clearNoteFx() {
+    if (noteFx.timer) {
+      window.clearInterval(noteFx.timer);
+      noteFx.timer = 0;
+    }
+    noteFx.active = new Map();
+    if (el.noteFxLayer) el.noteFxLayer.textContent = '';
+  }
+
   function refreshHoleUI() {
+    const activeFx = new Map();
     $$('.note-btn').forEach((btn) => {
-      const set = noteSources.get(btn.dataset.noteId);
-      btn.classList.toggle('is-active', Boolean(set && set.size > 0));
-      btn.classList.toggle('is-latched', Boolean(set && set.has(`latch:${btn.dataset.noteId}`)));
+      const noteId = btn.dataset.noteId;
+      const set = noteSources.get(noteId);
+      const active = Boolean(set && set.size > 0);
+      btn.classList.toggle('is-active', active);
+      btn.classList.toggle('is-latched', Boolean(set && set.has(`latch:${noteId}`)));
+      if (active) activeFx.set(noteId, btn);
     });
     $$('.hole', el.holes).forEach((holeEl) => {
       let blow = false;
@@ -1334,6 +1478,7 @@
       holeEl.classList.toggle('has-blow', blow);
       holeEl.classList.toggle('has-draw', draw);
     });
+    syncNoteFx(activeFx);
   }
 
   function pressNote(noteId, source) {
@@ -1404,6 +1549,7 @@
     pointerNotes.clear();
     noteSources.clear();
     engine.releaseAll();
+    clearNoteFx();
     refreshSlideUI();
     refreshHoleUI();
     refreshReadout();
@@ -2111,8 +2257,8 @@
     const canvas = el.scope;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
-    const w = Math.max(80, Math.round(rect.width));
-    const h = Math.max(24, Math.round(rect.height));
+    const w = Math.max(60, Math.round(rect.width));
+    const h = Math.max(12, Math.round(rect.height));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const pixelW = Math.round(w * dpr);
     const pixelH = Math.round(h * dpr);
