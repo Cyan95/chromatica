@@ -1758,6 +1758,8 @@ input[type="range"]::-moz-range-thumb {
     max-width: calc(var(--hole-cols-compact, 6) * 128px + 22px);
   }
   body.page-play .hole { gap: 4px; }
+  /* 两排紧凑布局里分组线可能落在某排最右列，收进孔内避免撑出网格滚动宽度 */
+  body.page-play .hole.group-end::after { right: 0; }
   body.page-play .note-btn { min-height: 44px; padding: 4px 2px; gap: 0; border-radius: 11px; }
   body.page-play .note-key { display: none; }
   body.page-play .note-name { font-size: 21px; }
@@ -2119,6 +2121,130 @@ html.force-landscape body.page-play .site-footer { display: none; }
 @media (max-width: 345px) {
   .topbar-right .engine-pill { display: none; }
 }
+
+/* ---------- 10.5 Instrument switch & blues harmonica accents ---------- */
+.instrument-setting {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, .08);
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(255, 180, 84, .05), rgba(255, 255, 255, .015));
+}
+.instrument-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+.instrument-title b { color: #ede7dc; font-size: 12.5px; font-weight: 600; letter-spacing: .03em; }
+.instrument-title small {
+  margin-left: 7px;
+  color: var(--dim);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: .14em;
+}
+.instrument-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, .3);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35);
+}
+.instrument-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 28px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dim);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: .03em;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color .18s, background .18s, box-shadow .18s;
+}
+.instrument-btn:hover { color: var(--text); }
+.instrument-btn.is-active {
+  color: #170d33;
+  background: linear-gradient(180deg, #ffe1ad, #e9b568);
+  box-shadow: 0 4px 12px -6px rgba(255, 180, 84, .8), inset 0 1px 0 rgba(255, 255, 255, .55);
+}
+.instrument-btn:focus-visible { outline: 2px solid var(--amber-hi); outline-offset: 2px; }
+.instrument-desc { margin: 7px 0 0; color: var(--muted); font-size: 11.5px; line-height: 1.7; }
+
+/* 蓝调模式：推杆按钮变为压音（bend），青色强调；可压音的音孔左上角标 ♭ */
+body.instrument-blues .slide-btn {
+  border-color: rgba(95, 227, 208, .3);
+  background: linear-gradient(180deg, rgba(95, 227, 208, .12), rgba(15, 20, 30, .92) 55%, rgba(10, 14, 21, .96));
+}
+body.instrument-blues .slide-btn-kicker { color: var(--aqua); }
+body.instrument-blues .slide-btn-glyph { color: var(--aqua-hi); }
+body.instrument-blues .slide-btn-hint b { color: var(--aqua-hi); }
+body.instrument-blues .slide-btn.is-active {
+  border-color: #d6fff8;
+  background: linear-gradient(180deg, #c6f7ef, #6fe0d0 46%, #2aa898);
+  color: #06302c;
+  box-shadow: 0 0 36px rgba(95, 227, 208, .5), inset 0 1px 0 rgba(255, 255, 255, .65);
+}
+body.instrument-blues .slide-btn.is-active .slide-btn-kicker,
+body.instrument-blues .slide-btn.is-active .slide-btn-glyph { color: #073a35; }
+body.instrument-blues .slide-btn.is-active .slide-btn-hint { color: rgba(7, 50, 45, .72); }
+body.instrument-blues .slide-btn.is-active .slide-btn-hint b { color: #073a35; }
+body.instrument-blues .slide-btn.is-active + .slide-rod {
+  background: linear-gradient(180deg, #c9f7f0, #3fc7b6);
+  box-shadow: 0 0 14px rgba(95, 227, 208, .6);
+}
+body.instrument-blues .slide-btn.is-active + .slide-rod::after { background: linear-gradient(180deg, #e6fffb, #7be3d4); }
+body.instrument-blues .legend.slide i { background: var(--aqua); box-shadow: 0 0 8px rgba(95, 227, 208, .7); }
+body.instrument-blues #chipSlide.is-active { color: var(--aqua-hi); border-color: rgba(95, 227, 208, .42); background: rgba(95, 227, 208, .12); }
+body.instrument-blues #chipSlide.is-active i { background: var(--aqua); box-shadow: 0 0 10px var(--aqua); }
+body.instrument-blues .readout.is-live.slide-on { border-color: rgba(95, 227, 208, .32); }
+body.instrument-blues .readout.slide-on .readout-notes { text-shadow: 0 0 34px rgba(95, 227, 208, .45); }
+body.instrument-blues .slide-on .stage-card {
+  border-color: rgba(95, 227, 208, .26);
+  box-shadow: var(--shadow-card), 0 0 70px -34px rgba(95, 227, 208, .6);
+}
+body.instrument-blues .slide-on .hole-port { border-color: rgba(95, 227, 208, .34); }
+.note-btn.is-bendable::before {
+  content: "♭";
+  position: absolute;
+  top: 3px;
+  left: 5px;
+  color: rgba(95, 227, 208, .62);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  line-height: 1;
+  pointer-events: none;
+}
+body.bend-on .note-btn.is-bendable.is-active::before { color: #04332e; }
+body.range-editing .note-btn.is-bendable::before { display: none; }
+
+/* 说明页蓝调键位表：10 列（沿用 .keycap 样式） */
+.bkeyrow { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 6px; }
+.guide-inner--blues { min-width: 680px; }
+.guide-card--blues .row-label.slide .row-orb { background: var(--aqua); box-shadow: 0 0 11px rgba(95, 227, 208, .6); }
+.guide-card--blues .slide-keycap {
+  border-color: rgba(95, 227, 208, .3);
+  background: linear-gradient(180deg, rgba(95, 227, 208, .14), rgba(95, 227, 208, .04));
+}
+.guide-card--blues .slide-key-glyph {
+  border-color: rgba(95, 227, 208, .32);
+  background: linear-gradient(180deg, rgba(95, 227, 208, .2), rgba(12, 34, 38, .65));
+  color: var(--aqua-hi);
+}
+.guide-card--blues .slide-key-copy b { color: #e9fffb; }
+.guide-card--blues .slide-guide p b { color: var(--aqua-hi); }
 
 /* ---------- 11. Settings dialog (音色与演奏设置收纳面板) ---------- */
 .settings-open { overflow: hidden; }

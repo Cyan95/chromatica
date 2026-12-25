@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070a0f">
-  <meta name="description" content="CHROMATICA 半音阶电子口琴：用键盘 Q–] 吹气、A–Enter 吸气、\ 推杆，在浏览器里实时合成 12 孔 48 音。">
+  <meta name="description" content="CHROMATICA 电子口琴：半音阶 12 孔 48 音与蓝调 10 孔 20 音，用键盘或触屏吹吸演奏，实时 Web Audio 合成。">
   <title>CHROMATICA · 半音阶电子口琴</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='12' fill='%230d131b'/%3E%3Crect x='7' y='14' width='34' height='20' rx='8' fill='%23f3c57a'/%3E%3Cg fill='%230d131b'%3E%3Crect x='12' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='19' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='26' y='18' width='3.4' height='12' rx='1.7'/%3E%3Crect x='33' y='18' width='3.4' height='12' rx='1.7'/%3E%3C/g%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css?v=20261224c">
-  <script src="viewport.js?v=20261224c" defer></script>
-  <script src="app.js?v=20261224c" defer></script>
+  <link rel="stylesheet" href="styles.css?v=20261225a">
+  <script src="viewport.js?v=20261225a" defer></script>
+  <script src="app.js?v=20261225a" defer></script>
 </head>
 <body class="page-play">
   <div class="ambient" aria-hidden="true">
@@ -44,7 +44,7 @@
       </span>
       <span class="brand-text">
         <span class="brand-name">CHROMATICA</span>
-        <span class="brand-sub">半音阶电子口琴</span>
+        <span class="brand-sub" id="brandSub">半音阶电子口琴</span>
       </span>
     </a>
 
@@ -73,9 +73,9 @@
   <main class="shell">
     <section class="hero" aria-labelledby="heroTitle">
       <div class="hero-copy">
-        <p class="eyebrow"><span class="eyebrow-rule"></span>CHROMATIC HARMONICA <span class="dot-sep">·</span> 12 HOLES / 48 NOTES</p>
+        <p class="eyebrow"><span class="eyebrow-rule"></span><span id="heroEyebrowText">CHROMATIC HARMONICA <span class="dot-sep">·</span> 12 HOLES / 48 NOTES</span></p>
         <h1 id="heroTitle">把呼吸，变成<span class="grad-text">旋律</span>。</h1>
-        <p class="lede">按下 <span class="inline-keys"><kbd>Q</kbd><i>–</i><kbd>]</kbd></span> 吹气，<span class="inline-keys"><kbd>A</kbd><i>–</i><kbd>Enter</kbd></span> 吸气，按住 <kbd class="kbd-slide">\</kbd> <span class="nowrap">推杆</span>，每个音都能向上滑出半音。<a class="inline-link" href="guide.html">键位与简谱说明 →</a></p>
+        <p class="lede" id="heroLede">按下 <span class="inline-keys"><kbd>Q</kbd><i>–</i><kbd>]</kbd></span> 吹气，<span class="inline-keys"><kbd>A</kbd><i>–</i><kbd>Enter</kbd></span> 吸气，按住 <kbd class="kbd-slide">\</kbd> <span class="nowrap">推杆</span>，每个音都能向上滑出半音。<a class="inline-link" href="guide.html">键位与简谱说明 →</a></p>
       </div>
 
       <aside class="readout" id="readout" data-air="idle" aria-label="正在发声的音符">
@@ -111,7 +111,7 @@
           <div class="stage-legend" aria-hidden="true">
             <span class="legend blow"><i></i>吹气</span>
             <span class="legend draw"><i></i>吸气</span>
-            <span class="legend slide"><i></i>推杆</span>
+            <span class="legend slide"><i></i><span id="legendSlideText">推杆</span></span>
           </div>
         </div>
       </div>
@@ -131,10 +131,10 @@
       <div class="stage-body">
         <div class="slide-unit">
           <button class="slide-btn" id="slideBtn" type="button" aria-pressed="false" aria-label="推杆：按住升高半音">
-            <span class="slide-btn-kicker">SLIDE</span>
-            <span class="slide-btn-glyph" aria-hidden="true">\</span>
-            <span class="slide-btn-label">推杆</span>
-            <span class="slide-btn-hint">或按 <b>、</b> 键</span>
+            <span class="slide-btn-kicker" id="slideBtnKicker">SLIDE</span>
+            <span class="slide-btn-glyph" id="slideBtnGlyph" aria-hidden="true">\</span>
+            <span class="slide-btn-label" id="slideBtnLabel">推杆</span>
+            <span class="slide-btn-hint" id="slideBtnHint">或按 <b>、</b> 键</span>
           </button>
           <span class="slide-rod" aria-hidden="true"></span>
         </div>
@@ -142,7 +142,7 @@
         <div class="harmonica-viewport" id="harmonicaViewport">
           <div class="harmonica" id="harmonica" role="group" aria-label="十二孔半音阶口琴，上排吹气，下排吸气">
             <div class="harmonica-rail" aria-hidden="true">
-              <span>CHROMATICA · SOLO TUNING</span>
+              <span id="railTitle">CHROMATICA · SOLO TUNING</span>
               <span>KEY OF C <i></i> <span id="harmonicaRange">HOLES 01–12</span></span>
             </div>
             <div class="holes" id="holes"></div>
@@ -151,7 +151,7 @@
       </div>
 
       <div class="stage-foot">
-        <p class="stage-tip"><span class="tip-mark">TIP</span>按住音符上下滑动切换吹 / 吸、左右滑动连续换孔；滑过音孔间隙会保持上一个音，触屏按住音孔快速抖动可加颤音，另一只手按住推杆即可带半音滑音。</p>
+        <p class="stage-tip"><span class="tip-mark">TIP</span><span id="stageTipText">按住音符上下滑动切换吹 / 吸、左右滑动连续换孔；滑过音孔间隙会保持上一个音，触屏按住音孔快速抖动可加颤音，另一只手按住推杆即可带半音滑音。</span></p>
         <p class="stage-state" id="stageSlideState"><i></i><span>SLIDE OFF · 原位</span></p>
       </div>
     </section>
@@ -169,6 +169,17 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
           <span>关闭</span>
         </button>
+      </div>
+
+      <div class="instrument-setting" id="instrumentSetting" role="group" aria-labelledby="instrumentSettingTitle">
+        <div class="instrument-head">
+          <span class="instrument-title" id="instrumentSettingTitle"><b>乐器</b><small>INSTRUMENT</small></span>
+          <div class="instrument-switch" role="group" aria-label="选择口琴类型">
+            <button class="instrument-btn is-active" type="button" data-instrument="chromatic" aria-pressed="true">半音阶 · 12 孔</button>
+            <button class="instrument-btn" type="button" data-instrument="blues" aria-pressed="false">蓝调 · 10 孔</button>
+          </div>
+        </div>
+        <p class="instrument-desc" id="instrumentDesc">12 孔半音阶口琴（Solo Tuning，C 调）：吹吸共 48 音，每个音都能按住推杆或 \ 键升高半音；键盘为吹气 Q–]、吸气 A–Enter。</p>
       </div>
 
       <div class="scope-box">
@@ -231,9 +242,9 @@
 
   <footer class="site-footer site-footer--slim">
     <div class="footer-brand"><i aria-hidden="true"></i><span>CHROMATICA</span></div>
-    <p>12 孔 · 48 音 · Web Audio 实时合成</p>
+    <p id="footerSpec">12 孔 · 48 音 · Web Audio 实时合成</p>
     <p class="footer-promo">by <a href="https://github.com/Cyan95" target="_blank" rel="noopener">Cyan95</a> · <a href="https://cyan95.cn/" target="_blank" rel="noopener">cyan95.cn</a></p>
-    <p class="footer-keys"><kbd>Q</kbd>–<kbd>]</kbd> 吹 · <kbd>A</kbd>–<kbd>Enter</kbd> 吸 · <kbd>\</kbd> 推杆 · <a class="footer-link" href="guide.html">键位与简谱说明</a></p>
+    <p class="footer-keys" id="footerKeys"><kbd>Q</kbd>–<kbd>]</kbd> 吹 · <kbd>A</kbd>–<kbd>Enter</kbd> 吸 · <kbd>\</kbd> 推杆 · <a class="footer-link" href="guide.html">键位与简谱说明</a></p>
   </footer>
 </body>
 </html>

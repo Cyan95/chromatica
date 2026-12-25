@@ -14,24 +14,94 @@
   const DRAW_LABELS = ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ';', "'", 'Enter'];
   const SLIDE_CODES = new Set(['Backslash', 'IntlRo']);
 
-  const HOLES = [];
-  for (let i = 1; i <= 12; i += 1) {
-    const group = Math.floor((i - 1) / 4);
-    const pos = (i - 1) % 4;
-    const base = HARMONICA_BASE_MIDI + group * 12;
-    HOLES.push({
-      hole: i,
-      blowMidi: base + BLOW_SEMITONES[pos],
-      drawMidi: base + DRAW_SEMITONES[pos],
-      blowCode: BLOW_CODES[i - 1],
-      drawCode: DRAW_CODES[i - 1],
-      blowLabel: BLOW_LABELS[i - 1],
-      drawLabel: DRAW_LABELS[i - 1],
+  /* 十孔蓝调口琴（C 调 Richter 调音）：吹吸各 10 音；
+     低音区 1–6 孔吸气、高音区 7–10 孔吹气可以压音降低半音。 */
+  const BLUES_TUNING = [
+    { blow: 60, draw: 62 }, // 1: C4  D4
+    { blow: 64, draw: 67 }, // 2: E4  G4
+    { blow: 67, draw: 71 }, // 3: G4  B4
+    { blow: 72, draw: 74 }, // 4: C5  D5
+    { blow: 76, draw: 77 }, // 5: E5  F5
+    { blow: 79, draw: 81 }, // 6: G5  A5
+    { blow: 84, draw: 83 }, // 7: C6  B5
+    { blow: 88, draw: 86 }, // 8: E6  D6
+    { blow: 91, draw: 89 }, // 9: G6  F6
+    { blow: 96, draw: 93 }, // 10: C7 A6
+  ];
+
+  function buildChromaticHoles() {
+    const holes = [];
+    for (let i = 1; i <= 12; i += 1) {
+      const group = Math.floor((i - 1) / 4);
+      const pos = (i - 1) % 4;
+      const base = HARMONICA_BASE_MIDI + group * 12;
+      holes.push({
+        hole: i,
+        blowMidi: base + BLOW_SEMITONES[pos],
+        drawMidi: base + DRAW_SEMITONES[pos],
+        blowCode: BLOW_CODES[i - 1],
+        drawCode: DRAW_CODES[i - 1],
+        blowLabel: BLOW_LABELS[i - 1],
+        drawLabel: DRAW_LABELS[i - 1],
+        blowBendable: false,
+        drawBendable: false,
+      });
+    }
+    return holes;
+  }
+
+  function buildBluesHoles() {
+    return BLUES_TUNING.map((tuning, index) => {
+      const hole = index + 1;
+      return {
+        hole,
+        blowMidi: tuning.blow,
+        drawMidi: tuning.draw,
+        blowCode: BLOW_CODES[index],
+        drawCode: DRAW_CODES[index],
+        blowLabel: BLOW_LABELS[index],
+        drawLabel: DRAW_LABELS[index],
+        blowBendable: hole >= 7,
+        drawBendable: hole <= 6,
+      };
     });
   }
 
-  const NOTE_BY_ID = new Map();
-  const KEY_ACTIONS = new Map();
+  const INSTRUMENTS = {
+    chromatic: {
+      id: 'chromatic',
+      name: '半音阶口琴',
+      holeMin: 1,
+      holeMax: 12,
+      notesPerHole: 4,
+      groupSize: 4,
+      rangeKey: 'chromatica:holeRange',
+      modifierName: '推杆',
+      modifierActive: '升半音',
+      holeCenter: 6.5,
+      holeSpan: 5.5,
+      holes: buildChromaticHoles(),
+    },
+    blues: {
+      id: 'blues',
+      name: '蓝调口琴',
+      holeMin: 1,
+      holeMax: 10,
+      notesPerHole: 2,
+      groupSize: 5,
+      rangeKey: 'chromatica:holeRange:blues',
+      modifierName: '压音',
+      modifierActive: '降半音',
+      holeCenter: 5.5,
+      holeSpan: 4.5,
+      holes: buildBluesHoles(),
+    },
+  };
+
+  let activeInstrument = INSTRUMENTS.chromatic;
+  let HOLES = activeInstrument.holes;
+  let NOTE_BY_ID = new Map();
+  let KEY_ACTIONS = new Map();
 
   /* 简谱（C 调）：C4 = 低音 1（下加一点），C5 = 中音 1，C6 = 高音 1，C7 = 倍高音 1。
      升半音写作 ♯1 … ♯7；八度点用独立的圆点元素绘制，不依赖字体。 */
@@ -39,9 +109,10 @@
   const JIANPU_SHARP = [false, true, false, true, false, false, true, false, true, false, true, false];
   const NOTATION_STORAGE_KEY = 'chromatica:notation';
   const NOTATION_MODES = new Set(['jianpu', 'scientific']);
-  const RANGE_STORAGE_KEY = 'chromatica:holeRange';
-  const HOLE_MIN = 1;
-  const HOLE_MAX = 12;
+  const INSTRUMENT_STORAGE_KEY = 'chromatica:instrument';
+  let RANGE_STORAGE_KEY = activeInstrument.rangeKey;
+  let HOLE_MIN = activeInstrument.holeMin;
+  let HOLE_MAX = activeInstrument.holeMax;
 
   function jianpuInfo(midi) {
     const pc = ((midi % 12) + 12) % 12;
@@ -61,7 +132,15 @@
     return 'jianpu';
   }
 
-  /* 保留孔位：支持压缩区间，如 "3-10" 或 "1-5,7,9-12"；默认完整 12 孔 */
+  function loadInstrument() {
+    try {
+      const saved = window.localStorage.getItem(INSTRUMENT_STORAGE_KEY);
+      if (saved && INSTRUMENTS[saved]) return saved;
+    } catch (err) { /* file:// 或隐私模式下 localStorage 可能不可用 */ }
+    return 'chromatic';
+  }
+
+  /* 保留孔位：支持压缩区间，如 "3-10" 或 "1-5,7,9-12"；按当前琴型完整保留 */
   function parseHoleList(text) {
     const holes = new Set();
     String(text || '').split(',').forEach((part) => {
@@ -138,16 +217,42 @@
     return String(n).padStart(2, '0');
   }
 
-  HOLES.forEach((h) => {
-    const blowId = `${h.hole}-blow`;
-    const drawId = `${h.hole}-draw`;
-    NOTE_BY_ID.set(blowId, { midi: h.blowMidi, hole: h.hole, dir: 'blow' });
-    NOTE_BY_ID.set(drawId, { midi: h.drawMidi, hole: h.hole, dir: 'draw' });
-    KEY_ACTIONS.set(h.blowCode, { type: 'note', noteId: blowId, code: h.blowCode, uiCode: h.blowCode, dir: 'blow', hole: h.hole });
-    KEY_ACTIONS.set(h.drawCode, { type: 'note', noteId: drawId, code: h.drawCode, uiCode: h.drawCode, dir: 'draw', hole: h.hole });
-  });
-  // 小键盘回车也可以演奏第 12 孔吸气
-  KEY_ACTIONS.set('NumpadEnter', { type: 'note', noteId: '12-draw', code: 'NumpadEnter', uiCode: 'Enter', dir: 'draw', hole: 12 });
+  function rebuildNoteMaps() {
+    NOTE_BY_ID = new Map();
+    KEY_ACTIONS = new Map();
+    HOLES.forEach((h) => {
+      const blowId = `${h.hole}-blow`;
+      const drawId = `${h.hole}-draw`;
+      NOTE_BY_ID.set(blowId, { midi: h.blowMidi, hole: h.hole, dir: 'blow', bendable: Boolean(h.blowBendable) });
+      NOTE_BY_ID.set(drawId, { midi: h.drawMidi, hole: h.hole, dir: 'draw', bendable: Boolean(h.drawBendable) });
+      KEY_ACTIONS.set(h.blowCode, { type: 'note', noteId: blowId, code: h.blowCode, uiCode: h.blowCode, dir: 'blow', hole: h.hole });
+      KEY_ACTIONS.set(h.drawCode, { type: 'note', noteId: drawId, code: h.drawCode, uiCode: h.drawCode, dir: 'draw', hole: h.hole });
+    });
+    // 小键盘回车也可以演奏第 12 孔吸气（仅半音阶口琴）
+    if (activeInstrument.id === 'chromatic') {
+      KEY_ACTIONS.set('NumpadEnter', { type: 'note', noteId: '12-draw', code: 'NumpadEnter', uiCode: 'Enter', dir: 'draw', hole: 12 });
+    }
+  }
+
+  /* 推杆 / 压音对某个音的半音偏移：半音阶统一 +1；蓝调仅可压音的音 -1 */
+  function modifierOffset(instrumentId, info) {
+    if (!info) return 0;
+    if (instrumentId === 'blues') return info.bendable ? -1 : 0;
+    return 1;
+  }
+
+  function activateInstrument(id) {
+    activeInstrument = INSTRUMENTS[id] || INSTRUMENTS.chromatic;
+    HOLES = activeInstrument.holes;
+    HOLE_MIN = activeInstrument.holeMin;
+    HOLE_MAX = activeInstrument.holeMax;
+    RANGE_STORAGE_KEY = activeInstrument.rangeKey;
+    rebuildNoteMaps();
+    DEMO_SCORE = DEMO_SCORES[activeInstrument.id] || DEMO_SCORES.chromatic;
+    DEMO_EVENTS = buildDemoEvents(DEMO_SCORE);
+    DEMO_LOW_HOLE = Math.min(...DEMO_SCORE.map((note) => Number(note.id.split('-')[0])));
+    DEMO_HIGH_HOLE = Math.max(...DEMO_SCORE.map((note) => Number(note.id.split('-')[0])));
+  }
 
   /* ======================================================================
      2. DOM references & tiny helpers
@@ -182,6 +287,20 @@
     chipSlide: $('#chipSlide'),
     stageSlideState: $('#stageSlideState'),
     slideBtn: $('#slideBtn'),
+    slideBtnKicker: $('#slideBtnKicker'),
+    slideBtnGlyph: $('#slideBtnGlyph'),
+    slideBtnLabel: $('#slideBtnLabel'),
+    slideBtnHint: $('#slideBtnHint'),
+    brandSub: $('#brandSub'),
+    heroEyebrow: $('#heroEyebrowText'),
+    heroLede: $('#heroLede'),
+    railTitle: $('#railTitle'),
+    legendSlideText: $('#legendSlideText'),
+    stageTipText: $('#stageTipText'),
+    footerSpec: $('#footerSpec'),
+    footerKeys: $('#footerKeys'),
+    instrumentDesc: $('#instrumentDesc'),
+    metaDescription: $('meta[name="description"]'),
     latchToggle: $('#latchToggle'),
     demoBtn: $('#demoBtn'),
     demoBtnLabel: $('#demoBtnLabel'),
@@ -200,19 +319,22 @@
      3. Build instrument & demo score
      ====================================================================== */
   function buildHarmonica() {
+    setHoveredNoteBtn(null);
+    el.holes.innerHTML = '';
     const frag = document.createDocumentFragment();
+    const instrument = activeInstrument;
     HOLES.forEach((h) => {
       const blowNote = noteLabel(h.blowMidi);
       const drawNote = noteLabel(h.drawMidi);
       const blowMarkup = noteMarkup(h.blowMidi);
       const drawMarkup = noteMarkup(h.drawMidi);
-      const isGroupEnd = h.hole % 4 === 0 && h.hole < 12;
-      // group-end：桌面每 4 孔分组，窄屏 2×6 布局时同样标出八度组边界
+      const isGroupEnd = h.hole % instrument.groupSize === 0 && h.hole < HOLE_MAX;
+      // group-end：半音阶每 4 孔一组标出八度组边界；蓝调 10 孔在第 5 孔后分组
       const holeEl = document.createElement('div');
       holeEl.className = `hole${isGroupEnd ? ' group-end' : ''}`;
       holeEl.dataset.hole = String(h.hole);
       holeEl.innerHTML = `
-        <button class="note-btn blow" type="button" data-note-id="${h.hole}-blow" data-base-midi="${h.blowMidi}" data-dir="blow" data-key-label="${escapeAttr(h.blowLabel)}" aria-label="第 ${h.hole} 孔吹气，${blowNote}，键盘 ${escapeAttr(h.blowLabel)}">
+        <button class="note-btn blow${h.blowBendable ? ' is-bendable' : ''}" type="button" data-note-id="${h.hole}-blow" data-base-midi="${h.blowMidi}" data-dir="blow" data-key-label="${escapeAttr(h.blowLabel)}" aria-label="第 ${h.hole} 孔吹气，${blowNote}，键盘 ${escapeAttr(h.blowLabel)}">
           <span class="note-key">${escapeHtml(h.blowLabel)}</span>
           <span class="note-name">${blowMarkup}</span>
         </button>
@@ -220,13 +342,14 @@
           <span class="hole-num">${pad2(h.hole)}</span>
           <span class="hole-wind"><i></i><i></i><i></i></span>
         </div>
-        <button class="note-btn draw" type="button" data-note-id="${h.hole}-draw" data-base-midi="${h.drawMidi}" data-dir="draw" data-key-label="${escapeAttr(h.drawLabel)}" aria-label="第 ${h.hole} 孔吸气，${drawNote}，键盘 ${escapeAttr(h.drawLabel)}">
+        <button class="note-btn draw${h.drawBendable ? ' is-bendable' : ''}" type="button" data-note-id="${h.hole}-draw" data-base-midi="${h.drawMidi}" data-dir="draw" data-key-label="${escapeAttr(h.drawLabel)}" aria-label="第 ${h.hole} 孔吸气，${drawNote}，键盘 ${escapeAttr(h.drawLabel)}">
           <span class="note-key">${escapeHtml(h.drawLabel)}</span>
           <span class="note-name">${drawMarkup}</span>
         </button>`;
       frag.appendChild(holeEl);
     });
     el.holes.appendChild(frag);
+    bindNoteButtons();
   }
 
   function escapeHtml(s) {
@@ -236,36 +359,63 @@
     return escapeHtml(s);
   }
 
-  /* 乐句：D 小调色彩，含三次推杆升半音（C♯、A♯、C♯）。t / d 以拍为单位。 */
+  /* 乐句：半音阶为 D 小调色彩（含三次推杆升半音）；蓝调为带压音（3 孔 / 4 孔吸气）的短句。t / d 以拍为单位。 */
   const DEMO_BEAT = 0.44;
-  const DEMO_SCORE = [
-    { t: 0.00, d: 0.50, id: '5-draw' },
-    { t: 0.50, d: 0.50, id: '5-draw' },
-    { t: 1.00, d: 0.50, id: '6-blow' },
-    { t: 1.50, d: 0.50, id: '6-draw' },
-    { t: 2.00, d: 0.72, id: '6-draw' },
-    { t: 2.75, d: 0.25, id: '6-blow' },
-    { t: 3.00, d: 0.50, id: '5-draw' },
-    { t: 3.50, d: 0.50, id: '5-blow', slide: true },
-    { t: 4.00, d: 1.30, id: '5-draw' },
-    { t: 5.50, d: 0.50, id: '3-draw' },
-    { t: 6.00, d: 0.50, id: '5-blow', slide: true },
-    { t: 6.50, d: 0.50, id: '6-blow' },
-    { t: 7.00, d: 0.72, id: '6-draw' },
-    { t: 7.75, d: 0.25, id: '6-blow' },
-    { t: 8.00, d: 0.50, id: '5-draw' },
-    { t: 8.50, d: 0.50, id: '5-blow', slide: true },
-    { t: 9.00, d: 1.25, id: '5-draw' },
-    { t: 10.50, d: 0.46, id: '6-draw' },
-    { t: 11.00, d: 0.46, id: '7-blow' },
-    { t: 11.50, d: 0.46, id: '7-draw' },
-    { t: 12.00, d: 0.46, id: '7-draw', slide: true },
-    { t: 12.50, d: 0.46, id: '8-draw' },
-    { t: 13.00, d: 0.46, id: '8-blow' },
-    { t: 13.50, d: 0.46, id: '9-blow', slide: true },
-    { t: 14.00, d: 0.50, id: '9-draw' },
-    { t: 14.50, d: 1.45, id: '9-draw' },
-  ];
+  const DEMO_SCORES = {
+    chromatic: [
+      { t: 0.00, d: 0.50, id: '5-draw' },
+      { t: 0.50, d: 0.50, id: '5-draw' },
+      { t: 1.00, d: 0.50, id: '6-blow' },
+      { t: 1.50, d: 0.50, id: '6-draw' },
+      { t: 2.00, d: 0.72, id: '6-draw' },
+      { t: 2.75, d: 0.25, id: '6-blow' },
+      { t: 3.00, d: 0.50, id: '5-draw' },
+      { t: 3.50, d: 0.50, id: '5-blow', slide: true },
+      { t: 4.00, d: 1.30, id: '5-draw' },
+      { t: 5.50, d: 0.50, id: '3-draw' },
+      { t: 6.00, d: 0.50, id: '5-blow', slide: true },
+      { t: 6.50, d: 0.50, id: '6-blow' },
+      { t: 7.00, d: 0.72, id: '6-draw' },
+      { t: 7.75, d: 0.25, id: '6-blow' },
+      { t: 8.00, d: 0.50, id: '5-draw' },
+      { t: 8.50, d: 0.50, id: '5-blow', slide: true },
+      { t: 9.00, d: 1.25, id: '5-draw' },
+      { t: 10.50, d: 0.46, id: '6-draw' },
+      { t: 11.00, d: 0.46, id: '7-blow' },
+      { t: 11.50, d: 0.46, id: '7-draw' },
+      { t: 12.00, d: 0.46, id: '7-draw', slide: true },
+      { t: 12.50, d: 0.46, id: '8-draw' },
+      { t: 13.00, d: 0.46, id: '8-blow' },
+      { t: 13.50, d: 0.46, id: '9-blow', slide: true },
+      { t: 14.00, d: 0.50, id: '9-draw' },
+      { t: 14.50, d: 1.45, id: '9-draw' },
+    ],
+    blues: [
+      { t: 0.00, d: 0.50, id: '2-draw' },
+      { t: 0.50, d: 0.50, id: '3-draw' },
+      { t: 1.00, d: 0.72, id: '3-draw', slide: true },
+      { t: 1.75, d: 0.25, id: '2-draw' },
+      { t: 2.00, d: 0.50, id: '2-blow' },
+      { t: 2.50, d: 0.50, id: '1-draw' },
+      { t: 3.00, d: 1.20, id: '1-blow' },
+      { t: 4.25, d: 0.50, id: '2-draw' },
+      { t: 4.75, d: 0.50, id: '3-draw' },
+      { t: 5.25, d: 0.50, id: '4-draw' },
+      { t: 5.75, d: 0.72, id: '4-draw', slide: true },
+      { t: 6.50, d: 0.25, id: '4-draw' },
+      { t: 6.75, d: 0.50, id: '4-blow' },
+      { t: 7.25, d: 0.50, id: '3-draw' },
+      { t: 7.75, d: 0.72, id: '3-draw', slide: true },
+      { t: 8.50, d: 0.25, id: '2-draw' },
+      { t: 8.75, d: 0.50, id: '1-draw' },
+      { t: 9.25, d: 0.50, id: '1-blow' },
+      { t: 9.75, d: 1.50, id: '1-blow' },
+    ],
+  };
+  let DEMO_SCORE = DEMO_SCORES.chromatic;
+  let DEMO_EVENTS = [];
+  let DEMO_LOW_HOLE = 3;
+  let DEMO_HIGH_HOLE = 9;
 
   function isDemoAvailable() {
     for (let hole = DEMO_LOW_HOLE; hole <= DEMO_HIGH_HOLE; hole += 1) {
@@ -274,11 +424,11 @@
     return true;
   }
 
-  function buildDemoEvents() {
+  function buildDemoEvents(score) {
     const events = [];
     let prevSlide = false;
     let lastEnd = 0;
-    DEMO_SCORE.forEach((note, index) => {
+    score.forEach((note, index) => {
       const start = note.t * DEMO_BEAT;
       const end = start + Math.max(0.1, note.d * DEMO_BEAT - 0.045);
       const wantSlide = Boolean(note.slide);
@@ -297,9 +447,7 @@
     return events;
   }
 
-  const DEMO_EVENTS = buildDemoEvents();
-  const DEMO_LOW_HOLE = Math.min(...DEMO_SCORE.map((note) => Number(note.id.split('-')[0])));
-  const DEMO_HIGH_HOLE = Math.max(...DEMO_SCORE.map((note) => Number(note.id.split('-')[0])));
+  activateInstrument(loadInstrument());
 
   /* ======================================================================
      4. Web Audio engine — reed synthesis, breath, slide glide & reverb
@@ -311,6 +459,7 @@
     constructor() {
       this.ctx = null;
       this.ready = false;
+      this.instrument = 'chromatic';
       this.slide = false;
       this.voices = new Map();
       this.volume = 0.75;
@@ -454,6 +603,21 @@
       return impulse;
     }
 
+    /* 切换琴型：推杆 / 压音初始为松开状态，声部由调用方先行释放 */
+    setInstrument(id) {
+      this.instrument = id === 'blues' ? 'blues' : 'chromatic';
+      this.slide = false;
+    }
+
+    pitchOffsetFor(info) {
+      return modifierOffset(this.instrument, info);
+    }
+
+    panForHole(hole) {
+      const instrument = INSTRUMENTS[this.instrument] || INSTRUMENTS.chromatic;
+      return ((hole - instrument.holeCenter) / instrument.holeSpan) * 0.34;
+    }
+
     volumeGain(v) {
       return 0.95 * Math.pow(clamp(v, 0, 1), 1.4);
     }
@@ -484,7 +648,8 @@
 
       const isDraw = info.dir === 'draw';
       const hole = info.hole;
-      const midi = baseMidi + (this.slide ? 1 : 0);
+      const pitchOffset = this.slide ? this.pitchOffsetFor(info) : 0;
+      const midi = baseMidi + pitchOffset;
       const freq = midiToFreq(midi);
 
       const env = ctx.createGain();
@@ -505,7 +670,7 @@
       let panner = null;
       if (typeof ctx.createStereoPanner === 'function') {
         panner = ctx.createStereoPanner();
-        panner.pan.value = ((hole - 6.5) / 5.5) * 0.34;
+        panner.pan.value = this.panForHole(hole);
         lowpass.connect(panner);
         tail = panner;
       }
@@ -558,7 +723,7 @@
       env.gain.exponentialRampToValueAtTime(0.84, now + 0.24);
 
       const voice = {
-        noteId, baseMidi, midi,
+        noteId, baseMidi, midi, pitchOffset,
         oscs, env, noise, noiseFilter, noiseGain, formant, lowpass, panner,
       };
       this.voices.set(noteId, voice);
@@ -596,7 +761,25 @@
       Array.from(this.voices.keys()).forEach((id) => this.noteOff(id));
     }
 
-    /* 同一音高在相邻孔位重复（如 4/5 孔吹气都是 C5）时，滑动换孔只迁移声部，不重新起音 */
+    /* 把声部平滑调到 baseMidi + offset 对应的音高（推杆 / 压音、滑动迁移共用） */
+    applyVoicePitch(voice, offset, glide = 0.022) {
+      voice.pitchOffset = offset;
+      voice.midi = voice.baseMidi + offset;
+      if (!this.ready || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const freq = midiToFreq(voice.midi);
+      voice.oscs.forEach((osc) => {
+        const param = osc.frequency;
+        this.cancelHold(param, now);
+        param.setTargetAtTime(freq, now, glide);
+      });
+      this.cancelHold(voice.noiseFilter.frequency, now);
+      voice.noiseFilter.frequency.setTargetAtTime(clamp(freq * 2.3, 750, 4200), now, glide + 0.006);
+      this.cancelHold(voice.formant.frequency, now);
+      voice.formant.frequency.setTargetAtTime(clamp(freq * 2.2, 950, 3800), now, glide + 0.006);
+    }
+
+    /* 同一音高在相邻孔位重复（如 4/5 孔吹气都是 C5、蓝调 2 吸 / 3 吹都是 G4）时，滑动换孔只迁移声部，不重新起音 */
     moveVoice(fromId, toId) {
       if (!fromId || !toId || fromId === toId) return false;
       const voice = this.voices.get(fromId);
@@ -605,31 +788,27 @@
       this.voices.delete(fromId);
       this.voices.set(toId, voice);
       voice.noteId = toId;
+      voice.baseMidi = info.midi;
+      const nextOffset = this.slide ? this.pitchOffsetFor(info) : 0;
+      if (nextOffset !== (voice.pitchOffset || 0)) this.applyVoicePitch(voice, nextOffset, 0.022);
+      else voice.midi = info.midi + nextOffset;
       if (voice.panner && this.ctx && typeof voice.panner.pan.setTargetAtTime === 'function') {
-        voice.panner.pan.setTargetAtTime(((info.hole - 6.5) / 5.5) * 0.34, this.ctx.currentTime, 0.03);
+        voice.panner.pan.setTargetAtTime(this.panForHole(info.hole), this.ctx.currentTime, 0.03);
       }
       return true;
     }
 
-    /* ----- 推杆：让正在发声的每个音平滑滑到相邻半音 ----- */
+    /* ----- 推杆（半音阶）/ 压音（蓝调）：让正在发声的音平滑滑到偏移后的音高 ----- */
     setSlide(on) {
       const next = Boolean(on);
       if (this.slide === next) return;
       this.slide = next;
       if (!this.ready || !this.ctx) return;
-      const now = this.ctx.currentTime;
       this.voices.forEach((voice) => {
-        voice.midi = voice.baseMidi + (this.slide ? 1 : 0);
-        const freq = midiToFreq(voice.midi);
-        voice.oscs.forEach((osc) => {
-          const param = osc.frequency;
-          this.cancelHold(param, now);
-          param.setTargetAtTime(freq, now, 0.022);
-        });
-        this.cancelHold(voice.noiseFilter.frequency, now);
-        voice.noiseFilter.frequency.setTargetAtTime(clamp(freq * 2.3, 750, 4200), now, 0.028);
-        this.cancelHold(voice.formant.frequency, now);
-        voice.formant.frequency.setTargetAtTime(clamp(freq * 2.2, 950, 3800), now, 0.028);
+        const info = NOTE_BY_ID.get(voice.noteId);
+        const offset = this.slide ? this.pitchOffsetFor(info) : 0;
+        if (offset === voice.pitchOffset) return;
+        this.applyVoicePitch(voice, offset, 0.022);
       });
     }
 
@@ -703,6 +882,7 @@
     latch: false,
     demoPlaying: false,
     notation: loadNotation(),
+    instrument: loadInstrument(),
     range: loadHoleRange(),
     rangeEditing: false,
   };
@@ -855,20 +1035,24 @@
   function rangeSummaryText() {
     const holes = state.range;
     const count = holes.size;
+    const perHole = activeInstrument.notesPerHole;
     const { low, high } = rangeBounds(holes);
-    if (count !== high - low + 1) return `保留 ${count} 孔 · ${count * 4} 音`;
+    if (count !== high - low + 1) return `保留 ${count} 孔 · ${count * perHole} 音`;
     const span = count === 1 ? `第 ${low} 孔` : `第 ${low}–${high} 孔`;
-    return `${span} · ${count} 孔 ${count * 4} 音`;
+    return `${span} · ${count} 孔 ${count * perHole} 音`;
   }
 
   function syncRangeUI() {
     const holes = state.range;
     const editing = Boolean(state.rangeEditing);
     const count = holes.size;
+    const instrument = activeInstrument;
+    const perHole = instrument.notesPerHole;
+    const totalNotes = count * perHole;
     const { low, high } = rangeBounds(holes);
     const contiguous = count === high - low + 1;
-    // 手机竖屏两排布局：编辑时总是展示全部 12 孔；平时 ≤4 孔单排，5–12 孔尽量均分两排
-    const compactCols = editing ? 6 : (count <= 4 ? count : Math.ceil(count / 2));
+    // 手机竖屏两排布局：编辑时总是展示全部孔位；平时 ≤4 孔单排，其余尽量均分两排
+    const compactCols = editing ? Math.ceil(HOLE_MAX / 2) : (count <= 4 ? count : Math.ceil(count / 2));
     const displayCols = editing ? HOLE_MAX : count;
     if (el.holes) {
       el.holes.style.setProperty('--hole-count', String(displayCols));
@@ -887,8 +1071,8 @@
     if (el.rangeSummary) {
       el.rangeSummary.textContent = summary;
       el.rangeSummary.title = count === HOLE_MAX
-        ? '完整 12 孔'
-        : `保留第 ${rangeHoleLabel(holes)} 孔；隐藏 ${HOLE_MAX - count} 孔；共 ${count} 孔 ${count * 4} 音`;
+        ? `完整 ${HOLE_MAX} 孔`
+        : `保留第 ${rangeHoleLabel(holes)} 孔；隐藏 ${HOLE_MAX - count} 孔；共 ${count} 孔 ${totalNotes} 音`;
     }
     if (el.rangeEditSummary) el.rangeEditSummary.textContent = summary;
     if (el.editRangeBtn) el.editRangeBtn.hidden = editing;
@@ -896,11 +1080,12 @@
     document.body.classList.toggle('range-editing', editing);
     if (el.harmonica) {
       el.harmonica.classList.toggle('is-editing', editing);
+      const fullLabel = instrument.id === 'blues' ? '十孔蓝调口琴，上排吹气，下排吸气' : '十二孔半音阶口琴，上排吹气，下排吸气';
       el.harmonica.setAttribute('aria-label', editing
         ? `编辑保留孔位，当前保留第 ${rangeHoleLabel(holes)} 孔，共 ${count} 孔；点按音孔保留或取消，按住拖动可框选一段孔位`
         : (count === HOLE_MAX
-          ? '十二孔半音阶口琴，上排吹气，下排吸气'
-          : `半音阶口琴，保留第 ${rangeHoleLabel(holes)} 孔，共 ${count} 孔，上排吹气，下排吸气`));
+          ? fullLabel
+          : `${instrument.name}，保留第 ${rangeHoleLabel(holes)} 孔，共 ${count} 孔，上排吹气，下排吸气`));
     }
     if (el.harmonicaRange) {
       const span = editing
@@ -998,7 +1183,8 @@
       el.nowNotes.style.setProperty('--np-size', `${size}px`);
       el.nowNotes.style.setProperty('--np-gap', `${compact ? (jianpu ? 6 : 5) : (jianpu ? 10 : 12)}px`);
       el.nowNotes.innerHTML = ids.map((id) => {
-        const midi = NOTE_BY_ID.get(id).midi + (state.slide ? 1 : 0);
+        const info = NOTE_BY_ID.get(id);
+        const midi = info.midi + (state.slide ? modifierOffset(state.instrument, info) : 0);
         return `<span class="np-note">${noteMarkup(midi)}</span>`;
       }).join('');
       // 13 个音以上（例如用延音锁住很多音）时按需缩小字号，固定高度的读数区始终不裁切
@@ -1015,24 +1201,98 @@
 
   function refreshSlideUI() {
     const on = state.slide;
+    const instrument = activeInstrument;
+    const blues = instrument.id === 'blues';
     document.body.classList.toggle('slide-on', on);
+    document.body.classList.toggle('bend-on', on && blues);
     el.slideBtn.classList.toggle('is-active', on);
     el.slideBtn.setAttribute('aria-pressed', String(on));
     el.chipSlide.classList.toggle('is-active', on);
-    setChipText(el.chipSlide, on ? '推杆 · 升半音' : '推杆原位');
+    setChipText(el.chipSlide, on ? `${instrument.modifierName} · ${instrument.modifierActive}` : `${instrument.modifierName}原位`);
     el.stageSlideState.classList.toggle('is-active', on);
     const stateSpan = el.stageSlideState.querySelector('span');
-    if (stateSpan) stateSpan.textContent = on ? 'SLIDE ON · 升半音' : 'SLIDE OFF · 原位';
+    if (stateSpan) {
+      if (blues) stateSpan.textContent = on ? 'BEND ON · 降半音' : 'BEND OFF · 原位';
+      else stateSpan.textContent = on ? 'SLIDE ON · 升半音' : 'SLIDE OFF · 原位';
+    }
 
     const mode = state.notation;
     $$('.note-btn').forEach((btn) => {
-      const midi = Number(btn.dataset.baseMidi) + (on ? 1 : 0);
+      const info = NOTE_BY_ID.get(btn.dataset.noteId);
+      const midi = info
+        ? info.midi + (on ? modifierOffset(state.instrument, info) : 0)
+        : Number(btn.dataset.baseMidi) + (on ? 1 : 0);
       const nameEl = btn.querySelector('.note-name');
       if (nameEl) nameEl.innerHTML = noteMarkup(midi, mode);
       const hole = btn.closest('.hole');
       const action = btn.dataset.dir === 'blow' ? '吹气' : '吸气';
       btn.setAttribute('aria-label', `第 ${hole ? hole.dataset.hole : ''} 孔${action}，${noteLabel(midi, mode)}，键盘 ${btn.dataset.keyLabel}`);
     });
+  }
+
+  function syncInstrumentUI() {
+    const id = state.instrument;
+    const instrument = INSTRUMENTS[id] || INSTRUMENTS.chromatic;
+    const blues = instrument.id === 'blues';
+    document.body.classList.toggle('instrument-blues', blues);
+    document.body.dataset.instrument = instrument.id;
+    $$('.instrument-btn').forEach((btn) => {
+      const active = btn.dataset.instrument === instrument.id;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    if (el.brandSub) el.brandSub.textContent = blues ? '蓝调电子口琴' : '半音阶电子口琴';
+    const brand = document.querySelector('.topbar .brand');
+    if (brand) brand.setAttribute('aria-label', blues ? 'CHROMATICA 蓝调电子口琴' : 'CHROMATICA 半音阶电子口琴');
+    if (el.heroEyebrow) el.heroEyebrow.innerHTML = blues
+      ? 'DIATONIC HARMONICA <span class="dot-sep">·</span> 10 HOLES / 20 NOTES'
+      : 'CHROMATIC HARMONICA <span class="dot-sep">·</span> 12 HOLES / 48 NOTES';
+    if (el.heroLede) el.heroLede.innerHTML = blues
+      ? '按下 <span class="inline-keys"><kbd>Q</kbd><i>–</i><kbd>P</kbd></span> 吹气，<span class="inline-keys"><kbd>A</kbd><i>–</i><kbd>;</kbd></span> 吸气，按住 <kbd class="kbd-slide">\\</kbd> <span class="nowrap">压音</span>让可压音的音降低半音。<a class="inline-link" href="guide.html">键位与简谱说明 →</a>'
+      : '按下 <span class="inline-keys"><kbd>Q</kbd><i>–</i><kbd>]</kbd></span> 吹气，<span class="inline-keys"><kbd>A</kbd><i>–</i><kbd>Enter</kbd></span> 吸气，按住 <kbd class="kbd-slide">\\</kbd> <span class="nowrap">推杆</span>，每个音都能向上滑出半音。<a class="inline-link" href="guide.html">键位与简谱说明 →</a>';
+    if (el.railTitle) el.railTitle.textContent = blues ? 'CHROMATICA · RICHTER TUNING' : 'CHROMATICA · SOLO TUNING';
+    if (el.legendSlideText) el.legendSlideText.textContent = instrument.modifierName;
+    if (el.slideBtnKicker) el.slideBtnKicker.textContent = blues ? 'BEND' : 'SLIDE';
+    if (el.slideBtnGlyph) el.slideBtnGlyph.textContent = blues ? '♭' : '\\';
+    if (el.slideBtnLabel) el.slideBtnLabel.textContent = instrument.modifierName;
+    if (el.slideBtnHint) el.slideBtnHint.innerHTML = '或按 <b>、</b> 键';
+    if (el.slideBtn) {
+      el.slideBtn.setAttribute('aria-label', blues ? '压音：按住使可压音的吸音（1–6 孔）与高音吹音（7–10 孔）降低半音' : '推杆：按住升高半音');
+      el.slideBtn.title = blues ? '压音：按住降低半音' : '推杆：按住升高半音';
+    }
+    if (el.stageTipText) el.stageTipText.textContent = blues
+      ? '按住音符上下滑动切换吹 / 吸、左右滑动连续换孔；滑过音孔间隙会保持上一个音，触屏按住音孔快速抖动可加颤音，另一只手按住压音即可让可压音的音降低半音。'
+      : '按住音符上下滑动切换吹 / 吸、左右滑动连续换孔；滑过音孔间隙会保持上一个音，触屏按住音孔快速抖动可加颤音，另一只手按住推杆即可带半音滑音。';
+    if (el.footerSpec) el.footerSpec.textContent = blues ? '10 孔 · 20 音 · Web Audio 实时合成' : '12 孔 · 48 音 · Web Audio 实时合成';
+    if (el.footerKeys) el.footerKeys.innerHTML = blues
+      ? '<kbd>Q</kbd>–<kbd>P</kbd> 吹 · <kbd>A</kbd>–<kbd>;</kbd> 吸 · <kbd>\\</kbd> 压音 · <a class="footer-link" href="guide.html">键位与简谱说明</a>'
+      : '<kbd>Q</kbd>–<kbd>]</kbd> 吹 · <kbd>A</kbd>–<kbd>Enter</kbd> 吸 · <kbd>\\</kbd> 推杆 · <a class="footer-link" href="guide.html">键位与简谱说明</a>';
+    if (el.rangeReset) el.rangeReset.textContent = `恢复 ${HOLE_MAX} 孔`;
+    if (el.rangeEditReset) el.rangeEditReset.textContent = `恢复 ${HOLE_MAX} 孔`;
+    if (el.instrumentDesc) el.instrumentDesc.textContent = blues
+      ? '10 孔蓝调口琴（Richter 调音，C 调）：吹吸共 20 音，低音区 1–6 孔吸气与高音区 7–10 孔吹气可按住「压音」或 \\ 键降低半音；键盘为吹气 Q–P、吸气 A–;。'
+      : '12 孔半音阶口琴（Solo Tuning，C 调）：吹吸共 48 音，每个音都能按住推杆或 \\ 键升高半音；键盘为吹气 Q–]、吸气 A–Enter。';
+    document.title = blues ? 'CHROMATICA · 蓝调电子口琴' : 'CHROMATICA · 半音阶电子口琴';
+    if (el.metaDescription) el.metaDescription.setAttribute('content', blues
+      ? 'CHROMATICA 蓝调电子口琴：10 孔 20 音 Richter 调音，用键盘 Q–P / A–; 或触屏吹吸，按住压音降低半音，支持触屏抖动颤音与实时 Web Audio 合成。'
+      : 'CHROMATICA 电子口琴：半音阶 12 孔 48 音与蓝调 10 孔 20 音，用键盘或触屏吹吸演奏，实时 Web Audio 合成。');
+  }
+
+  function setInstrument(id) {
+    if (!INSTRUMENTS[id] || state.instrument === id) return;
+    panic();
+    state.rangeEditing = false;
+    state.instrument = id;
+    activateInstrument(id);
+    state.range = loadHoleRange();
+    engine.setInstrument(id);
+    try { window.localStorage.setItem(INSTRUMENT_STORAGE_KEY, id); } catch (err) { /* noop */ }
+    buildHarmonica();
+    syncInstrumentUI();
+    syncRangeUI();
+    refreshSlideUI();
+    refreshHoleUI();
+    refreshReadout();
   }
 
   function syncNotationUI() {
@@ -1155,6 +1415,7 @@
   function updateDemoButton() {
     const available = isDemoAvailable();
     const playing = state.demoPlaying;
+    const blues = activeInstrument.id === 'blues';
     el.demoBtn.disabled = !available;
     el.demoBtn.classList.toggle('is-playing', playing);
     el.demoBtn.classList.toggle('is-unavailable', !available);
@@ -1164,7 +1425,9 @@
       el.demoBtnSub.textContent = `需保留第 ${DEMO_LOW_HOLE}–${DEMO_HIGH_HOLE} 孔`;
       el.demoBtn.title = `示范乐句使用第 ${DEMO_LOW_HOLE}–${DEMO_HIGH_HOLE} 孔，请先放宽「保留孔位」范围`;
     } else {
-      el.demoBtnSub.textContent = playing ? '正在演奏 · 点击可停止' : '一段带推杆滑音的示范';
+      el.demoBtnSub.textContent = playing
+        ? '正在演奏 · 点击可停止'
+        : (blues ? '一段带压音的蓝调短句' : '一段带推杆滑音的示范');
       el.demoBtn.title = '';
     }
   }
@@ -1493,13 +1756,17 @@
     if (stage) stage.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
-  function bindPointer() {
+  /* 音孔按钮会在切换乐器时重建，每次重建后重新绑定 pointerdown */
+  function bindNoteButtons() {
     $$('.note-btn', el.holes).forEach((btn) => {
       btn.addEventListener('pointerdown', onNotePointerDown);
       // 不监听 lostpointercapture：部分浏览器在按住鼠标移动时会提前释放捕获，
       // 之后的 pointermove / pointerup 仍会冒泡到 window，滑动跟踪与松手收音统一交给 window 兜底
       btn.addEventListener('contextmenu', (e) => e.preventDefault());
     });
+  }
+
+  function bindPointer() {
     // pointermove / pointerup / pointercancel 统一在 window 上处理（命中用坐标计算）
     window.addEventListener('pointermove', (e) => {
       onNotePointerMove(e);
@@ -1750,6 +2017,13 @@
         if (event.detail > 0) btn.blur();
       });
     });
+
+    $$('.instrument-btn').forEach((btn) => {
+      btn.addEventListener('click', (event) => {
+        setInstrument(btn.dataset.instrument);
+        if (event.detail > 0) btn.blur();
+      });
+    });
   }
 
   function updateEngineBadge(stateName) {
@@ -1977,6 +2251,7 @@
      12. Boot
      ====================================================================== */
   function init() {
+    engine.setInstrument(state.instrument);
     buildHarmonica();
     bindRangeControls();
     bindInteractionGuards();
@@ -1989,6 +2264,7 @@
     bindWindowEvents();
     el.demoBtn.setAttribute('aria-pressed', 'false');
     syncNotationUI();
+    syncInstrumentUI();
     syncRangeUI();
     refreshSlideUI();
     refreshHoleUI();
